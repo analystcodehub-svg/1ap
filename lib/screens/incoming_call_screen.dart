@@ -17,6 +17,7 @@ class IncomingCallScreen extends StatefulWidget {
   final VoidCallback? onCallEnded;
   final String? callDatabaseURL;
   final bool isFreeIntroCall;
+  final bool isVideoCall;
 
   const IncomingCallScreen({
     super.key,
@@ -25,6 +26,7 @@ class IncomingCallScreen extends StatefulWidget {
     this.onCallEnded,
     this.callDatabaseURL,
     this.isFreeIntroCall = false,
+    this.isVideoCall = false,
   });
 
   @override
@@ -37,6 +39,7 @@ class _IncomingCallScreenState extends State<IncomingCallScreen>
   late final CallService _callService;
   StreamSubscription<DatabaseEvent>? _callSub;
   bool _isDismissing = false;
+  late bool _isVideoCall;
   late Future<Map<String, dynamic>> _callerDataFuture;
   Timer? _vibrateTimer;
 
@@ -70,6 +73,11 @@ class _IncomingCallScreenState extends State<IncomingCallScreen>
           }
           if (rData['callerAvatarIndex'] != null) {
             result['avatarIndex'] = (rData['callerAvatarIndex'] as num).toInt();
+          }
+          if (rData['isVideoCall'] == true ||
+              rData['isVideoCall'] == 'true' ||
+              rData['callType'] == 'video') {
+            _isVideoCall = true;
           }
           if (rData['callerCoins'] != null) {
             result['coinBalance'] = (rData['callerCoins'] as num).toInt();
@@ -127,6 +135,7 @@ class _IncomingCallScreenState extends State<IncomingCallScreen>
   @override
   void initState() {
     super.initState();
+    _isVideoCall = widget.isVideoCall;
     _callService = CallService(databaseURL: _effectiveDatabaseUrl);
     _callerDataFuture = _fetchCallerData();
     
@@ -249,6 +258,7 @@ class _IncomingCallScreenState extends State<IncomingCallScreen>
             onCallEnded: widget.onCallEnded,
             callDatabaseURL: widget.callDatabaseURL,
             isFreeIntroCall: widget.isFreeIntroCall,
+            isVideoCall: _isVideoCall,
             maxDurationSeconds: widget.isFreeIntroCall ? 60 : null,
           ),
         ),
@@ -303,7 +313,59 @@ class _IncomingCallScreenState extends State<IncomingCallScreen>
       child: Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
+        fit: StackFit.expand,
         children: [
+          FutureBuilder<Map<String, dynamic>>(
+            future: _callerDataFuture,
+            builder: (context, snapshot) {
+              final avatarUrl = snapshot.data?['avatarUrl'] as String?;
+              final avatarIndex = (snapshot.data?['avatarIndex'] as num?)?.toInt() ?? 1;
+              final int safeIndex = (avatarIndex >= 1 && avatarIndex <= 6) ? avatarIndex : 1;
+              final String fallbackAsset = 'assets/avatars/female_$safeIndex.png';
+              final bool hasNetwork = avatarUrl != null &&
+                  avatarUrl.trim().isNotEmpty &&
+                  !avatarUrl.trim().startsWith('assets/');
+              final String assetToUse =
+                  (avatarUrl != null && avatarUrl.trim().startsWith('assets/'))
+                      ? avatarUrl.trim()
+                      : fallbackAsset;
+
+              return ColorFiltered(
+                colorFilter: const ColorFilter.matrix(<double>[
+                  1.06, 0, 0, 0, 10,
+                  0, 1.06, 0, 0, 10,
+                  0, 0, 1.06, 0, 10,
+                  0, 0, 0, 1, 0,
+                ]),
+                child: hasNetwork
+                    ? Image.network(
+                        avatarUrl.trim(),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Image.asset(
+                          assetToUse,
+                          fit: BoxFit.cover,
+                        ),
+                      )
+                    : Image.asset(
+                        assetToUse,
+                        fit: BoxFit.cover,
+                      ),
+              );
+            },
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black.withValues(alpha: 0.45),
+                  Colors.black.withValues(alpha: 0.20),
+                  Colors.black.withValues(alpha: 0.72),
+                ],
+              ),
+            ),
+          ),
           SafeArea(
             child: Column(
               children: [
@@ -320,6 +382,7 @@ class _IncomingCallScreenState extends State<IncomingCallScreen>
                         color: Colors.white,
                         fontSize: 32,
                         fontWeight: FontWeight.bold,
+                        shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
                       ),
                     );
                   },
@@ -327,11 +390,12 @@ class _IncomingCallScreenState extends State<IncomingCallScreen>
 
                 const SizedBox(height: 8),
 
-                const Text(
-                  'calling ....',
-                  style: TextStyle(
-                    color: Color(0xFFA3A3A3),
+                Text(
+                  _isVideoCall ? 'Incoming Video Call...' : 'Incoming Audio Call...',
+                  style: const TextStyle(
+                    color: Colors.white70,
                     fontSize: 18,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
 

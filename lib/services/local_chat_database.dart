@@ -457,6 +457,17 @@ class LocalChatDatabase {
     _updateController.add(null);
   }
 
+  /// Delete all local messages for a specific chat room.
+  Future<void> clearRoomMessages(String roomId) async {
+    final db = await instance.database;
+    await db.delete(
+      'messages',
+      where: 'roomId = ?',
+      whereArgs: [roomId],
+    );
+    _updateController.add(null);
+  }
+
   // ==== CHAT TRANSACTIONS LOCAL STORAGE ====
 
   Future<void> saveChatTransactionLocally(Map<String, dynamic> tx) async {

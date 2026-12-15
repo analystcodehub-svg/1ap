@@ -13,8 +13,10 @@ import '../services/local_chat_database.dart';
 import '../services/block_service.dart';
 import '../services/user_database_service.dart';
 import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vibration/vibration.dart';
 import '../services/notification_service.dart';
+import 'wallet_recharge_screen.dart';
 
 class ActiveCallPage extends StatefulWidget {
   final String? callRoomId; // Supplied for receiver/expert, generated for caller
@@ -33,6 +35,7 @@ class ActiveCallPage extends StatefulWidget {
   final int? maxDurationSeconds;
   final String? callerLanguage;
   final bool autoAccept;
+  final bool isVideoCall;
 
   const ActiveCallPage({
     super.key,
@@ -52,6 +55,7 @@ class ActiveCallPage extends StatefulWidget {
     this.maxDurationSeconds,
     this.callerLanguage,
     this.autoAccept = false,
+    this.isVideoCall = false,
   });
 
   @override
@@ -79,6 +83,7 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
   bool _isHangupHandled = false;
 
   late bool _isFreeIntroCall;
+  late bool _isVideoCall;
   int _maxDurationSeconds = 60;
   late String _displayName;
   String? _displayAvatarUrl;
@@ -114,6 +119,7 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
     }
     _roomId = widget.callRoomId;
     _isFreeIntroCall = widget.isFreeIntroCall;
+    _isVideoCall = widget.isVideoCall;
     // null means unlimited — call ends only when male runs out of coins, not by timer
     _maxDurationSeconds = widget.maxDurationSeconds ?? 99999;
     _displayName = widget.nickname;
@@ -135,10 +141,15 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
     }
 
     if (!widget.isCaller) {
+      if (_roomId != null && _roomId!.isNotEmpty) {
+        SharedPreferences.getInstance().then((prefs) {
+          prefs.setBool('is_in_incoming_call_$_roomId', true);
+        });
+      }
       _resolveRemoteData();
       _callAccepted = widget.autoAccept;
       if (!widget.autoAccept) {
-        _statusMessage = 'Incoming Call...';
+        _statusMessage = _isVideoCall ? 'Incoming Video Call...' : 'Incoming Audio Call...';
         FlutterRingtonePlayer().play(
           android: AndroidSounds.ringtone,
           ios: IosSounds.glass,
@@ -485,6 +496,11 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
               _isFreeIntroCall = true;
               if (mounted) setState(() {});
             }
+            if (data['isVideoCall'] == true ||
+                data['isVideoCall'] == 'true' ||
+                data['callType'] == 'video') {
+              _isVideoCall = true;
+            }
             if (data['maxDurationSeconds'] != null) {
               _maxDurationSeconds = (data['maxDurationSeconds'] as num).toInt();
             }
@@ -682,6 +698,56 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
   Future<void> _acceptIncomingCall() async {
     FlutterRingtonePlayer().stop();
     _vibrateTimer?.cancel();
+
+    final appState = context.read<AppState>();
+    final isMaleReceiver = appState.selectedGender == 'Male';
+    if (isMaleReceiver && !_isFreeIntroCall) {
+      final requiredCoins = (widget.pricePerMin * 10).toInt() > 0
+          ? (widget.pricePerMin * 10).toInt()
+          : 40;
+      final balance = appState.coinBalance;
+      if (balance < requiredCoins) {
+        if (!mounted) return;
+        await showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Text(
+              'Insufficient Balance',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            content: Text(
+              'Your balance is ₹${(balance / 10).toStringAsFixed(1)}. You need at least ₹${(requiredCoins / 10).toStringAsFixed(0)} to receive this call.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _triggerHangup();
+                },
+                child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  final nav = Navigator.of(context);
+                  _triggerHangup();
+                  nav.push(
+                    MaterialPageRoute(
+                      builder: (_) => const WalletRechargeScreen(),
+                    ),
+                  );
+                },
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF4F46E5)),
+                child: const Text('Recharge', style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+    }
+
     setState(() {
       _callAccepted = true;
       _statusMessage = 'Connecting...';
@@ -692,6 +758,24 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
         debugPrint('[ActiveCallPage] Cannot accept call: _roomId is null or empty');
         return;
       }
+
+      final effectiveDbUrl = widget.callDatabaseURL ??
+          'https://zegochat-c44b0.asia-southeast1.firebasedatabase.app';
+      final roomRef = FirebaseDatabase.instanceFor(
+        app: FirebaseDatabase.instance.app,
+        databaseURL: effectiveDbUrl,
+      ).ref('calls/$_roomId');
+      final offerSnap = await roomRef.child('offer').get();
+      if (!offerSnap.exists || offerSnap.value == null) {
+        // Controller / simulated incoming call without WebRTC offer
+        await roomRef.update({
+          'status': 'connected',
+          'connectedAt': ServerValue.timestamp,
+        });
+        _markCallConnected();
+        return;
+      }
+
       await _callService.acceptCall(
         callRoomId: _roomId!,
         onRemoteStream: (stream) {
@@ -736,12 +820,14 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
       // Caller (male) manages coin deductions and balance.
 
       // Check and deduct balances on every first second of minute start (1s, 61s, 121s, 181s...) - Regular Paid Calls ONLY
+      final isMaleUser = context.read<AppState>().selectedGender == 'Male';
       if (!_isFreeIntroCall && _duration > 0 && (_duration - 1) % 60 == 0) {
-        if (widget.isCaller) {
+        if (isMaleUser) {
           final requiredCoins = (widget.pricePerMin * 10).toInt() > 0
               ? (widget.pricePerMin * 10).toInt()
               : 40;
-          final currentBalance = context.read<AppState>().coinBalance;
+          final appState = context.read<AppState>();
+          final currentBalance = appState.coinBalance;
           
           if (currentBalance < requiredCoins) {
             _triggerHangup();
@@ -750,9 +836,10 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
             );
             return;
           } else {
-            context.read<AppState>().deductCoinBalance(requiredCoins);
+            appState.deductCoinBalance(requiredCoins);
             // Deduct new RTDB in background without interrupting the call
-            UserDatabaseService.instance.deductUserCoins(widget.callerId, requiredCoins).catchError((e) {
+            final maleUid = widget.isCaller ? widget.callerId : appState.uid;
+            UserDatabaseService.instance.deductUserCoins(maleUid, requiredCoins).catchError((e) {
               debugPrint('[ActiveCallPage] Non-fatal error deducting coins: $e');
               return false;
             });
@@ -764,7 +851,7 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
       }
 
       // Female earns at the 50th second of each minute (50s, 110s, 170s, 230s...)
-      if (!widget.isCaller && !_isFreeIntroCall && _duration >= 50 && (_duration % 60 == 50)) {
+      if (!isMaleUser && !_isFreeIntroCall && _duration >= 50 && (_duration % 60 == 50)) {
         final minuteToCredit = (_duration ~/ 60) + 1;
         if (minuteToCredit > _creditedMinutes) {
           _creditedMinutes = minuteToCredit;
@@ -1064,6 +1151,11 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
 
   @override
   void dispose() {
+    if (!widget.isCaller && _roomId != null && _roomId!.isNotEmpty) {
+      SharedPreferences.getInstance().then((prefs) {
+        prefs.remove('is_in_incoming_call_$_roomId');
+      });
+    }
     FlutterRingtonePlayer().stop();
     _vibrateTimer?.cancel();
     _iceDisconnectTimer?.cancel();
@@ -1118,12 +1210,68 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
       },
       child: Scaffold(
       backgroundColor: const Color(0xFF1C1C1E),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (!widget.isCaller) ...[
+            Builder(
+              builder: (context) {
+                final int safeIndex =
+                    (_displayAvatarIndex >= 1 && _displayAvatarIndex <= 6)
+                        ? _displayAvatarIndex
+                        : 1;
+                final String fallbackAsset = 'assets/avatars/female_$safeIndex.png';
+                final bool hasNetwork = _displayAvatarUrl != null &&
+                    _displayAvatarUrl!.trim().isNotEmpty &&
+                    !_displayAvatarUrl!.trim().startsWith('assets/');
+                final String assetToUse = (_displayAvatarUrl != null &&
+                        _displayAvatarUrl!.trim().startsWith('assets/'))
+                    ? _displayAvatarUrl!.trim()
+                    : fallbackAsset;
+
+                return ColorFiltered(
+                  colorFilter: const ColorFilter.matrix(<double>[
+                    1.06, 0, 0, 0, 10,
+                    0, 1.06, 0, 0, 10,
+                    0, 0, 1.06, 0, 10,
+                    0, 0, 0, 1, 0,
+                  ]),
+                  child: hasNetwork
+                      ? Image.network(
+                          _displayAvatarUrl!.trim(),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Image.asset(
+                            assetToUse,
+                            fit: BoxFit.cover,
+                          ),
+                        )
+                      : Image.asset(
+                          assetToUse,
+                          fit: BoxFit.cover,
+                        ),
+                );
+              },
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.45),
+                    Colors.black.withValues(alpha: 0.20),
+                    Colors.black.withValues(alpha: 0.72),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
               Align(
                 alignment: Alignment.topRight,
                 child: PopupMenuButton<String>(
@@ -1187,69 +1335,102 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
                 children: [
                   const SizedBox(height: 10),
                   
-                  // ── Male & Female Image Avatars ──────────────────────────────
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      // Male Image Avatar
-                      _buildImageAvatar(
-                        imagePath: 'assets/male_avatar.png',
-                        color: const Color(0xFF3B82F6),
-                        label: 'Male',
-                      ),
-
-                      // Animated connection arrows
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            TweenAnimationBuilder<double>(
-                              tween: Tween(begin: 0.4, end: 1.0),
-                              duration: const Duration(milliseconds: 900),
-                              curve: Curves.easeInOut,
-                              builder: (_, val, _) {
-                                return Row(
-                                  children: List.generate(3, (i) {
-                                    return Container(
-                                      margin: const EdgeInsets.symmetric(horizontal: 2),
-                                      width: 6,
-                                      height: 6,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: const Color(0xFF34D399).withValues(
-                                          alpha: i == 0 ? val : i == 1 ? (val * 0.7) : (val * 0.4),
-                                        ),
-                                      ),
-                                    );
-                                  }),
-                                );
-                              },
-                            ),
-                            const SizedBox(height: 4),
-                            const Icon(Icons.compare_arrows_rounded,
-                                color: Color(0xFF34D399), size: 24),
-                          ],
+                  if (widget.isCaller) ...[
+                    // ── Male & Female Image Avatars ──────────────────────────────
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        // Male Image Avatar
+                        _buildImageAvatar(
+                          imagePath: 'assets/male_avatar.png',
+                          color: const Color(0xFF3B82F6),
+                          label: 'Male',
                         ),
-                      ),
 
-                      // Female Image Avatar
-                      _buildImageAvatar(
-                        imagePath: 'assets/female.jpeg',
-                        color: const Color(0xFFEC4899),
-                        label: 'Female',
+                        // Animated connection arrows
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TweenAnimationBuilder<double>(
+                                tween: Tween(begin: 0.4, end: 1.0),
+                                duration: const Duration(milliseconds: 900),
+                                curve: Curves.easeInOut,
+                                builder: (_, val, _) {
+                                  return Row(
+                                    children: List.generate(3, (i) {
+                                      return Container(
+                                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                                        width: 6,
+                                        height: 6,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: const Color(0xFF34D399).withValues(
+                                            alpha: i == 0 ? val : i == 1 ? (val * 0.7) : (val * 0.4),
+                                          ),
+                                        ),
+                                      );
+                                    }),
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 4),
+                              const Icon(Icons.compare_arrows_rounded,
+                                  color: Color(0xFF34D399), size: 24),
+                            ],
+                          ),
+                        ),
+
+                        // Female Image Avatar
+                        _buildImageAvatar(
+                          imagePath: 'assets/female.jpeg',
+                          color: const Color(0xFFEC4899),
+                          label: 'Female',
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+
+                  if (!widget.isCaller)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: (_isVideoCall ? const Color(0xFF7C3AED) : const Color(0xFF16A34A))
+                            .withValues(alpha: 0.78),
+                        borderRadius: BorderRadius.circular(20),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _isVideoCall ? Icons.videocam_rounded : Icons.call_rounded,
+                            color: Colors.white,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _isVideoCall ? 'Video Call' : 'Audio Call',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
 
                   Text(
                     _displayName.isNotEmpty ? _displayName : widget.nickname,
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 26,
+                      fontSize: 28,
                       fontWeight: FontWeight.bold,
                       letterSpacing: 1.2,
+                      shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -1257,7 +1438,9 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
                     _isConnected
                         ? 'Connected'
                         : (!widget.isCaller
-                            ? (_callAccepted ? 'Connecting...' : 'Incoming Call...')
+                            ? (_callAccepted
+                                ? 'Connecting...'
+                                : (_isVideoCall ? 'Incoming Video Call...' : 'Incoming Audio Call...'))
                             : (_isFreeIntroCall ? 'Ringing $_displayName... (${_ringingCountdown}s)' : _statusMessage)),
                     textAlign: TextAlign.center,
                     style: TextStyle(
@@ -1504,6 +1687,8 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
             ],
           ),
         ),
+      ),
+        ],
       ),
       ),
     ),

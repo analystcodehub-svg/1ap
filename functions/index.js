@@ -183,6 +183,8 @@ exports.onCallInitiated = functions.region("asia-south1").database
 
     // ── Step 4: Build FCM data payload ─────────────────────────────────────
     // All values MUST be strings for FCM data messages.
+    const isVideoCall = callData.isVideoCall === true || callData.isVideoCall === "true" || callData.callType === "video";
+    const callType = callData.callType || (isVideoCall ? "video" : "audio");
     const fcmData = {
       type:        "call",
       callUuid:    callId,           // Used as CallKit UUID
@@ -192,12 +194,14 @@ exports.onCallInitiated = functions.region("asia-south1").database
       callerAvatar: callerAvatar,
       callerAvatarIndex: String(callData.callerAvatarIndex || ""),
       receiverId:  receiverId,
+      callType:    callType,
+      isVideoCall: String(isVideoCall),
       dbUrl:       "https://zegochat-c44b0.asia-southeast1.firebasedatabase.app",
     };
 
     const notificationPayload = {
-      title: callerName || "Incoming Voice Call",
-      body: "Incoming Audio Call • Tap to Answer",
+      title: callerName || (isVideoCall ? "Incoming Video Call" : "Incoming Voice Call"),
+      body: isVideoCall ? "Incoming Video Call • Tap to Answer" : "Incoming Audio Call • Tap to Answer",
     };
 
     try {

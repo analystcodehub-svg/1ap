@@ -17,6 +17,7 @@ class HybridChatScreen extends StatefulWidget {
   final String otherUserName;
   final String? otherUserAvatarUrl;
   final int otherUserAvatarIndex;
+  final String? initialMessage;
 
   const HybridChatScreen({
     super.key,
@@ -25,6 +26,7 @@ class HybridChatScreen extends StatefulWidget {
     required this.otherUserName,
     this.otherUserAvatarUrl,
     this.otherUserAvatarIndex = 1,
+    this.initialMessage,
   });
 
   @override
@@ -112,6 +114,13 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
     });
 
     _initChat();
+
+    if (widget.initialMessage != null && widget.initialMessage!.trim().isNotEmpty) {
+      _textController.text = widget.initialMessage!.trim();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sendMessage();
+      });
+    }
   }
 
   Future<void> _initChat() async {
@@ -411,11 +420,49 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
                     const SnackBar(content: Text('User unblocked successfully.')),
                   );
                 }
+              } else if (value == 'clear_chat') {
+                final bool? confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Clear Chat'),
+                    content: const Text('Are you sure you want to clear all messages in this chat?'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+                      ),
+                      ElevatedButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                        child: const Text('Clear', style: TextStyle(color: Colors.white)),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirm == true) {
+                  await LocalChatDatabase.instance.clearRoomMessages(_roomId);
+                  if (context.mounted) {
+                    setState(() => _messages = []);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Chat cleared.')),
+                    );
+                  }
+                }
               }
             },
             itemBuilder: (context) {
               bool isBlocked = BlockService.instance.isBlocked(widget.otherUid);
               return [
+                const PopupMenuItem(
+                  value: 'clear_chat',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_sweep_outlined, color: Colors.black54, size: 20),
+                      SizedBox(width: 8),
+                      Text('Clear Chat'),
+                    ],
+                  ),
+                ),
                 const PopupMenuItem(
                   value: 'report',
                   child: Row(
@@ -441,7 +488,53 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
           ),
         ],
       ),
-      body: Column(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          FutureBuilder<Map<String, dynamic>>(
+            future: _profileFuture,
+            initialData: {
+              'avatarIndex': widget.otherUserAvatarIndex,
+              'avatarUrl': widget.otherUserAvatarUrl,
+            },
+            builder: (context, snapshot) {
+              int avatarIndex = widget.otherUserAvatarIndex;
+              String? avatarUrl = widget.otherUserAvatarUrl;
+              if (snapshot.hasData) {
+                final data = snapshot.data!;
+                avatarIndex = (data['avatarIndex'] as num?)?.toInt() ?? avatarIndex;
+                avatarUrl = (data['avatarUrl'] as String?) ?? avatarUrl;
+              }
+              final int safeIndex =
+                  (avatarIndex >= 1 && avatarIndex <= 6) ? avatarIndex : 1;
+              final String fallbackAsset = 'assets/avatars/female_$safeIndex.png';
+              final bool hasNetwork = avatarUrl != null && avatarUrl.trim().isNotEmpty;
+
+              return ColorFiltered(
+                colorFilter: const ColorFilter.matrix(<double>[
+                  1.08, 0, 0, 0, 12,
+                  0, 1.08, 0, 0, 12,
+                  0, 0, 1.08, 0, 12,
+                  0, 0, 0, 1, 0,
+                ]),
+                child: hasNetwork
+                    ? Image.network(
+                        avatarUrl.trim(),
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) => Image.asset(
+                          fallbackAsset,
+                          fit: BoxFit.cover,
+                        ),
+                      )
+                    : Image.asset(
+                        fallbackAsset,
+                        fit: BoxFit.cover,
+                      ),
+              );
+            },
+          ),
+          Container(color: Colors.transparent),
+          Column(
         children: [
           if (isFemale)
             Container(
@@ -557,6 +650,8 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
             ),
           ),
           _buildMessageInput(),
+        ],
+          ),
         ],
       ),
     );

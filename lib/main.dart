@@ -214,12 +214,15 @@ class _SajniReAppState extends State<SajniReApp> with WidgetsBindingObserver {
           }
 
           final autoAccept = args['autoAccept'] == true || args['autoAccept'] == 'true';
+          final isVideoCall = args['isVideoCall'] == true || args['isVideoCall'] == 'true';
 
           return ActiveCallPage(
             callRoomId: args['callRoomId'] as String,
             receiverId: receiverUid,
             callerId:   resolvedCallerId,
             nickname:   callerNameStr,
+            avatarUrl:  args['callerAvatar'] as String?,
+            avatarIndex: (args['callerAvatarIndex'] as num?)?.toInt() ?? 1,
             pricePerMin: isFree
                 ? 0.0
                 : ((args['pricePerMin'] as num?)?.toDouble() ?? 4.0),
@@ -227,6 +230,7 @@ class _SajniReAppState extends State<SajniReApp> with WidgetsBindingObserver {
             callerCoinBalance: args['callerCoins'] as int?,
             callDatabaseURL: resolvedDbUrl,
             isFreeIntroCall: isFree,
+            isVideoCall: isVideoCall,
             maxDurationSeconds: (args['maxDurationSeconds'] as num?)?.toInt() ??
                 (isFree ? 60 : null),
             autoAccept: autoAccept,

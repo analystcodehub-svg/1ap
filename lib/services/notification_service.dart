@@ -280,6 +280,106 @@ void notificationTapBackground(NotificationResponse details) async {
 
 // ─── CALL NOTIFICATION WITH ACTIONS (WhatsApp Style Accept / Decline) ──────
 
+/// Triggered when the male app is minimized/in-background and receives an
+/// incoming call via RTDB listener (even if FCM token is unavailable).
+Future<void> showBackgroundIncomingCallNotification({
+  required String callRoomId,
+  required String callerId,
+  required String callerName,
+  String? callerAvatar,
+  int callerAvatarIndex = 1,
+  bool isVideoCall = false,
+  bool isFreeIntroCall = false,
+  String dbUrl = 'https://zegochat-c44b0.asia-southeast1.firebasedatabase.app',
+}) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('is_in_incoming_call_$callRoomId') == true) return;
+
+    await prefs.setString('callerName_$callRoomId', callerName);
+    await prefs.setString('callerId_$callRoomId', callerId);
+    await prefs.setString('callerAvatar_$callRoomId', callerAvatar ?? '');
+    await prefs.setInt('callerAvatarIndex_$callRoomId', callerAvatarIndex);
+    await prefs.setBool('isVideoCall_$callRoomId', isVideoCall);
+    await prefs.setString('dbUrl_$callRoomId', dbUrl);
+    await prefs.setBool('isFreeIntroCall_$callRoomId', isFreeIntroCall);
+
+    // Mark status as ringing in RTDB
+    try {
+      final roomRef = FirebaseDatabase.instanceFor(
+        app: Firebase.app(),
+        databaseURL: dbUrl,
+      ).ref('calls/$callRoomId');
+      final snap = await roomRef.child('status').get();
+      final status = snap.value?.toString();
+      if (status == null || status == 'calling' || status == 'dialing') {
+        await roomRef.update({
+          'status': 'ringing',
+          'ringDeliveredAt': ServerValue.timestamp,
+        });
+      }
+    } catch (_) {}
+
+    FlutterRingtonePlayer().play(
+      android: AndroidSounds.ringtone,
+      ios: IosSounds.glass,
+      looping: true,
+      volume: 1.0,
+      asAlarm: true,
+    );
+
+    final data = <String, dynamic>{
+      'type': 'call',
+      'callRoomId': callRoomId,
+      'callerId': callerId,
+      'callerName': callerName,
+      'callerAvatar': callerAvatar ?? '',
+      'callerAvatarIndex': callerAvatarIndex.toString(),
+      'isVideoCall': isVideoCall.toString(),
+      'callType': isVideoCall ? 'video' : 'audio',
+      'isFreeIntroCall': isFreeIntroCall.toString(),
+      'dbUrl': dbUrl,
+    };
+
+    await showCallNotificationWithActions(
+      data,
+      callerName,
+      isMale: true,
+      notificationsEnabled: true,
+    );
+
+    // Auto-stop ringtone & cancel notification if caller ends/cancels remotely
+    StreamSubscription<DatabaseEvent>? sub;
+    Timer? failsafe;
+    void cleanup() {
+      FlutterRingtonePlayer().stop();
+      FlutterLocalNotificationsPlugin().cancel(id: callRoomId.hashCode.abs());
+      sub?.cancel();
+      failsafe?.cancel();
+    }
+
+    sub = FirebaseDatabase.instanceFor(
+      app: Firebase.app(),
+      databaseURL: dbUrl,
+    ).ref('calls/$callRoomId/status').onValue.listen((event) {
+      final s = event.snapshot.value?.toString();
+      if (!event.snapshot.exists ||
+          s == 'ended' ||
+          s == 'cancelled' ||
+          s == 'missed' ||
+          s == 'connected' ||
+          s == 'rejected' ||
+          s == 'rejected_blocked') {
+        cleanup();
+      }
+    });
+
+    failsafe = Timer(const Duration(seconds: 36), cleanup);
+  } catch (e) {
+    debugPrint('[Notification] showBackgroundIncomingCallNotification error: $e');
+  }
+}
+
 Future<void> showCallNotificationWithActions(
   Map<String, dynamic> data,
   String callerName, {
@@ -329,18 +429,44 @@ Future<void> showCallNotificationWithActions(
 
     final callRoomId = data['callRoomId'] ?? '';
     final isFreeIntro = data['isFreeIntroCall'] == 'true' || data['isFreeIntroCall'] == true;
+    final isVideoCall = data['isVideoCall'] == 'true' ||
+        data['isVideoCall'] == true ||
+        data['callType'] == 'video';
+
+    AndroidBitmap<Object> largeIcon = const DrawableResourceAndroidBitmap('ic_female_avatar');
+    final avatarUrl = data['callerAvatar']?.toString() ?? '';
+    final avatarIndex = int.tryParse(data['callerAvatarIndex']?.toString() ?? '') ?? 1;
+    final safeIndex = (avatarIndex >= 1 && avatarIndex <= 6) ? avatarIndex : 1;
+    if (avatarUrl.isNotEmpty && !avatarUrl.startsWith('assets/')) {
+      try {
+        final request = await HttpClient().getUrl(Uri.parse(avatarUrl));
+        final response = await request.close();
+        if (response.statusCode == 200) {
+          final bytes = await consolidateHttpClientResponseBytes(response);
+          largeIcon = ByteArrayAndroidBitmap(bytes);
+        }
+      } catch (_) {}
+    } else {
+      try {
+        final assetPath = avatarUrl.startsWith('assets/')
+            ? avatarUrl
+            : 'assets/avatars/female_$safeIndex.png';
+        final ByteData byteData = await rootBundle.load(assetPath);
+        largeIcon = ByteArrayAndroidBitmap(byteData.buffer.asUint8List());
+      } catch (_) {}
+    }
 
     final androidDetails = AndroidNotificationDetails(
       'calls_channel',
       'Incoming Calls',
-      channelDescription: 'Incoming voice call notifications',
+      channelDescription: 'Incoming voice and video call notifications',
       importance: Importance.max,
       priority: Priority.high,
       category: AndroidNotificationCategory.call,
-      fullScreenIntent: !isFreeIntro,
+      fullScreenIntent: !isFreeIntro && !isMale,
       ongoing: true,
       autoCancel: false,
-      largeIcon: const DrawableResourceAndroidBitmap('ic_female_avatar'),
+      largeIcon: largeIcon,
       color: const Color(0xFF10B981),
       actions: <AndroidNotificationAction>[
         AndroidNotificationAction(
@@ -372,7 +498,9 @@ Future<void> showCallNotificationWithActions(
     await plugin.show(
       id: notifId,
       title: callerName,
-      body: isFreeIntro ? 'Incoming Voice Call • 1 Min Free Intro' : 'Incoming Audio Call...',
+      body: isFreeIntro
+          ? 'Incoming Voice Call • 1 Min Free Intro'
+          : (isVideoCall ? 'Incoming Video Call...' : 'Incoming Audio Call...'),
       notificationDetails: details,
       payload: jsonEncode(data),
     );
@@ -483,9 +611,62 @@ Future<void> _showCallkitIncoming(Map<String, dynamic> data) async {
   }
 
   NotificationService.lastCallerName = callerName;
+  String callerAvatar = data['callerAvatar']?.toString() ?? '';
+  int callerAvatarIndex = int.tryParse(data['callerAvatarIndex']?.toString() ?? '') ?? 1;
+  bool isVideoCall = data['isVideoCall'] == 'true' ||
+      data['isVideoCall'] == true ||
+      data['callType'] == 'video';
+
+  // Ensure callerAvatar, callerAvatarIndex and isVideoCall are resolved from call room or expert profile
+  if (callRoomId.isNotEmpty) {
+    try {
+      final roomSnap = await FirebaseDatabase.instanceFor(
+        app: Firebase.app(),
+        databaseURL: dbUrl,
+      ).ref('calls/$callRoomId').get();
+      if (roomSnap.exists && roomSnap.value is Map) {
+        final roomMap = Map<String, dynamic>.from(roomSnap.value as Map);
+        if (callerAvatar.isEmpty && roomMap['callerAvatar'] != null) {
+          callerAvatar = roomMap['callerAvatar'].toString();
+        }
+        if (roomMap['callerAvatarIndex'] != null) {
+          callerAvatarIndex = (roomMap['callerAvatarIndex'] as num).toInt();
+        }
+        if (roomMap['isVideoCall'] == true ||
+            roomMap['isVideoCall'] == 'true' ||
+            roomMap['callType'] == 'video') {
+          isVideoCall = true;
+        }
+      }
+    } catch (_) {}
+  }
+  if (callerAvatar.isEmpty && callerId.isNotEmpty) {
+    try {
+      final expSnap = await FirebaseDatabase.instanceFor(
+        app: Firebase.app(),
+        databaseURL: 'https://zegochat-c44b0-4cbfb.asia-southeast1.firebasedatabase.app',
+      ).ref('experts/$callerId').get();
+      if (expSnap.exists && expSnap.value is Map) {
+        final expMap = Map<String, dynamic>.from(expSnap.value as Map);
+        callerAvatar = (expMap['profileImageUrl'] ?? expMap['avatarUrl'] ?? '').toString();
+        if (expMap['avatarIndex'] != null) {
+          callerAvatarIndex = (expMap['avatarIndex'] as num).toInt();
+        }
+      }
+    } catch (_) {}
+  }
+
+  final enrichedData = Map<String, dynamic>.from(data);
+  enrichedData['callerAvatar'] = callerAvatar;
+  enrichedData['callerAvatarIndex'] = callerAvatarIndex.toString();
+  enrichedData['isVideoCall'] = isVideoCall.toString();
+
   final prefs = await SharedPreferences.getInstance();
   await prefs.setString('callerName_$callRoomId', callerName);
   await prefs.setString('callerId_$callRoomId', callerId);
+  await prefs.setString('callerAvatar_$callRoomId', callerAvatar);
+  await prefs.setInt('callerAvatarIndex_$callRoomId', callerAvatarIndex);
+  await prefs.setBool('isVideoCall_$callRoomId', isVideoCall);
   await prefs.setString('dbUrl_$callRoomId', dbUrl);
   await prefs.setBool('isFreeIntroCall_$callRoomId', isFreeIntro);
 
@@ -641,8 +822,25 @@ Future<void> _showCallkitIncoming(Map<String, dynamic> data) async {
       ),
     );
     await FlutterCallkitIncoming.showCallkitIncoming(introParams);
+  } else if (isMale) {
+    // Male incoming audio/video call: play ringtone & show notification with girl's photo;
+    // tapping notification opens ActiveCallPage with full-screen girl photo + Green/Red buttons.
+    debugPrint('[CallKit] Male incoming call: playing ringtone & showing notification');
+    FlutterRingtonePlayer().play(
+      android: AndroidSounds.ringtone,
+      ios: IosSounds.glass,
+      looping: true,
+      volume: 1.0,
+      asAlarm: true,
+    );
+    await showCallNotificationWithActions(
+      enrichedData,
+      callerName,
+      isMale: isMale,
+      notificationsEnabled: notificationsEnabled,
+    );
   } else {
-    // Regular paid calls (completely untouched):
+    // Regular paid calls for Female experts (completely untouched):
     debugPrint('[CallKit] Showing full-screen CallKit display and playing ringtone');
     FlutterRingtonePlayer().play(
       android: AndroidSounds.ringtone,
@@ -653,7 +851,7 @@ Future<void> _showCallkitIncoming(Map<String, dynamic> data) async {
     );
     await FlutterCallkitIncoming.showCallkitIncoming(params);
     await showCallNotificationWithActions(
-      data,
+      enrichedData,
       callerName,
       isMale: isMale,
       notificationsEnabled: notificationsEnabled,
@@ -1069,6 +1267,9 @@ class NotificationService {
     final storedCallerName = prefs.getString('callerName_$callRoomId');
     String resolvedCallerId = prefs.getString('callerId_$callRoomId') ?? '';
     String resolvedName = storedCallerName ?? NotificationService.lastCallerName ?? 'Female Expert';
+    final storedCallerAvatar = prefs.getString('callerAvatar_$callRoomId');
+    final storedCallerAvatarIndex = prefs.getInt('callerAvatarIndex_$callRoomId') ?? 1;
+    final storedIsVideoCall = prefs.getBool('isVideoCall_$callRoomId') ?? false;
     final storedCallerCoins = prefs.getInt('callerCoins_$callRoomId');
     String? storedDbUrl = prefs.getString('dbUrl_$callRoomId');
     bool storedIsFreeIntro = prefs.getBool('isFreeIntroCall_$callRoomId') ?? false;
@@ -1083,6 +1284,9 @@ class NotificationService {
             'callRoomId': callRoomId,
             'callerName': resolvedName,
             'callerId': resolvedCallerId,
+            'callerAvatar': storedCallerAvatar,
+            'callerAvatarIndex': storedCallerAvatarIndex,
+            'isVideoCall': storedIsVideoCall,
             'callerCoins': storedCallerCoins,
             'dbUrl': storedDbUrl,
             'isFreeIntroCall': storedIsFreeIntro,

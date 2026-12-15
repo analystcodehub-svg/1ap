@@ -6,6 +6,7 @@ class ExpertCard extends StatelessWidget {
   final String language;
   final VoidCallback onCallTap;
   final VoidCallback onChatTap;
+  final VoidCallback? onVideoCallTap;
   final bool isOnline;
   final int age;
   final String? avatarUrl;
@@ -18,6 +19,7 @@ class ExpertCard extends StatelessWidget {
     required this.language,
     required this.onCallTap,
     required this.onChatTap,
+    this.onVideoCallTap,
     this.isOnline = true,
     this.age = 22,
     this.avatarUrl,
@@ -32,17 +34,19 @@ class ExpertCard extends StatelessWidget {
     return rating.toStringAsFixed(1);
   }
 
-  Widget _buildLargePhoto() {
+  Widget _buildLargePhoto(BuildContext context) {
     final int safeIndex =
         (avatarIndex >= 1 && avatarIndex <= 6) ? avatarIndex : 1;
     final String fallbackAsset = 'assets/avatars/female_$safeIndex.png';
     final bool hasNetwork = avatarUrl != null && avatarUrl!.trim().isNotEmpty;
 
-    return Stack(
+    return GestureDetector(
+      onTap: onChatTap,
+      child: Stack(
       children: [
         Container(
-          width: 82,
-          height: 96,
+          width: 132,
+          height: 156,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
             color: Colors.grey.shade200,
@@ -86,6 +90,7 @@ class ExpertCard extends StatelessWidget {
             ),
           ),
       ],
+      ),
     );
   }
 
@@ -99,21 +104,21 @@ class ExpertCard extends StatelessWidget {
         side: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(12.0),
+        padding: const EdgeInsets.all(10.0),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
+            _buildLargePhoto(context),
+            const SizedBox(width: 10),
             Expanded(
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _buildLargePhoto(),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
                           nickname,
                           style: const TextStyle(
                             fontSize: 18,
@@ -122,92 +127,119 @@ class ExpertCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 5),
-                        Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 4,
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
+                            const Icon(Icons.star_rounded, size: 14, color: Colors.amber),
+                            const SizedBox(width: 2),
                             Text(
-                              '$age Yrs',
+                              displayRating,
                               style: const TextStyle(
-                                fontSize: 13,
-                                color: Colors.grey,
-                                fontWeight: FontWeight.w500,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.black87,
                               ),
                             ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.star_rounded, size: 14, color: Colors.amber),
-                                const SizedBox(width: 2),
-                                Text(
-                                  displayRating,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: Colors.grey,
-                                    fontWeight: FontWeight.w500,
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      InkWell(
+                        onTap: onChatTap,
+                        borderRadius: BorderRadius.circular(20),
+                        child: Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.withValues(alpha: 0.1),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.chat_bubble_rounded,
+                            size: 16,
+                            color: Colors.blue,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: onCallTap,
+                          icon: const Icon(Icons.call_rounded, size: 15),
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Call',
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF16A34A),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                            minimumSize: const Size(0, 36),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: onVideoCallTap ??
+                              () {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Video call coming soon!'),
+                                    duration: Duration(seconds: 2),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 5),
-                        Row(
-                          children: [
-                            const Icon(Icons.language_rounded, size: 12, color: Colors.blueGrey),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                language,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.blueGrey,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                                overflow: TextOverflow.ellipsis,
+                                );
+                              },
+                          icon: const Icon(Icons.videocam_rounded, size: 15),
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Video',
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
-                          ],
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF7C3AED),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                            minimumSize: const Size(0, 36),
+                          ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ),
-            const SizedBox(width: 8),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  onPressed: onChatTap,
-                  icon: const Icon(Icons.chat_bubble_rounded),
-                  color: Colors.blue,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                ),
-                const SizedBox(width: 10),
-                ElevatedButton(
-                  onPressed: onCallTap,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  ),
-                  child: const Text(
-                    'Call',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
             ),
           ],
         ),

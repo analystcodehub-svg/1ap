@@ -36,6 +36,7 @@ class MaleCallerDashboard extends StatefulWidget {
 class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsBindingObserver {
   bool _isNotificationPermissionGranted = true;
   bool _isIncomingCallActive = false;
+  bool _isAppInForeground = true;
   // Removed unused _callService
 
   // Navigation & filter states
@@ -208,7 +209,12 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _isAppInForeground = true;
       _checkAndPromptNotification();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _isAppInForeground = false;
     }
   }
 
@@ -862,6 +868,9 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
               'name': cName,
               'avatarUrl': rData['callerAvatar'] as String?,
               'avatarIndex': (rData['callerAvatarIndex'] as num?)?.toInt() ?? 1,
+              'isVideoCall': rData['isVideoCall'] == true ||
+                  rData['isVideoCall'] == 'true' ||
+                  rData['callType'] == 'video',
             };
           }
         }
@@ -920,7 +929,27 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
     final callerName = callerInfo['name'] as String? ?? 'सजनी';
     final callerAvatarUrl = callerInfo['avatarUrl'] as String?;
     final callerAvatarIndex = (callerInfo['avatarIndex'] as num?)?.toInt() ?? 1;
+    final isVideoCall = callerInfo['isVideoCall'] == true;
     final myUid = context.read<AppState>().uid;
+
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final isInForeground = _isAppInForeground &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+
+    if (!isInForeground) {
+      await showBackgroundIncomingCallNotification(
+        callRoomId: roomId,
+        callerId: callerId,
+        callerName: callerName,
+        callerAvatar: callerAvatarUrl,
+        callerAvatarIndex: callerAvatarIndex,
+        isVideoCall: isVideoCall,
+        isFreeIntroCall: isIntro,
+        dbUrl: dbUrl,
+      );
+      _isIncomingCallActive = false;
+      return;
+    }
 
     await Navigator.push(
       context,
@@ -935,6 +964,7 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
           isCaller: false,
           pricePerMin: 0.0,
           isFreeIntroCall: isIntro,
+          isVideoCall: isVideoCall,
           callDatabaseURL: dbUrl,
           autoAccept: false,
         ),
