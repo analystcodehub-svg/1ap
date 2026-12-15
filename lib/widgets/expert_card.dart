@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'local_avatar_widget.dart';
 
 class ExpertCard extends StatelessWidget {
   final String expertId;
@@ -33,31 +32,82 @@ class ExpertCard extends StatelessWidget {
     return rating.toStringAsFixed(1);
   }
 
+  Widget _buildLargePhoto() {
+    final int safeIndex =
+        (avatarIndex >= 1 && avatarIndex <= 6) ? avatarIndex : 1;
+    final String fallbackAsset = 'assets/avatars/female_$safeIndex.png';
+    final bool hasNetwork = avatarUrl != null && avatarUrl!.trim().isNotEmpty;
+
+    return Stack(
+      children: [
+        Container(
+          width: 82,
+          height: 96,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            color: Colors.grey.shade200,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.08),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: hasNetwork
+                ? Image.network(
+                    avatarUrl!.trim(),
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => Image.asset(
+                      fallbackAsset,
+                      fit: BoxFit.cover,
+                    ),
+                  )
+                : Image.asset(
+                    fallbackAsset,
+                    fit: BoxFit.cover,
+                  ),
+          ),
+        ),
+        if (isOnline)
+          Positioned(
+            right: 5,
+            bottom: 5,
+            child: Container(
+              width: 12,
+              height: 12,
+              decoration: BoxDecoration(
+                color: const Color(0xFF22C55E),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 2),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Card(
       elevation: 0,
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(12.0),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(
               child: Row(
                 children: [
-                  LocalAvatarWidget(
-                    uid: expertId,
-                    role: 'expert',
-                    radius: 24,
-                    avatarUrl: avatarUrl,
-                    avatarIndex: avatarIndex,
-                  ),
-                  const SizedBox(width: 12),
+                  _buildLargePhoto(),
+                  const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -72,7 +122,7 @@ class ExpertCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 5),
                         Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
                           spacing: 8,
@@ -103,17 +153,20 @@ class ExpertCard extends StatelessWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 5),
                         Row(
                           children: [
                             const Icon(Icons.language_rounded, size: 12, color: Colors.blueGrey),
                             const SizedBox(width: 4),
-                            Text(
-                              language,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Colors.blueGrey,
-                                fontWeight: FontWeight.w500,
+                            Flexible(
+                              child: Text(
+                                language,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.blueGrey,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ],
@@ -124,6 +177,7 @@ class ExpertCard extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(width: 8),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -134,7 +188,7 @@ class ExpertCard extends StatelessWidget {
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 ElevatedButton(
                   onPressed: onCallTap,
                   style: ElevatedButton.styleFrom(
@@ -143,7 +197,7 @@ class ExpertCard extends StatelessWidget {
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(24),
                     ),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   ),
                   child: const Text(
                     'Call',

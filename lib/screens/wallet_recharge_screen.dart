@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import '../providers/app_state.dart';
 import '../services/user_database_service.dart';
+import '../services/purchase_restore_service.dart';
 import 'payment_history_screen.dart';
 
 class RechargePackage {
@@ -95,10 +96,8 @@ class _WalletRechargeScreenState extends State<WalletRechargeScreen> {
     super.dispose();
   }
 
-  double get _payableAmount => _packages[_selectedPackageIndex].amount;
-  int get _totalCoinsCredited => _packages[_selectedPackageIndex].coins + _packages[_selectedPackageIndex].bonusCoins;
-
   void _listenToPurchaseUpdated(List<PurchaseDetails> purchaseDetailsList) async {
+    if (PurchaseRestoreService.instance.isRestoring) return;
     for (var purchaseDetails in purchaseDetailsList) {
       if (purchaseDetails.status == PurchaseStatus.pending) {
         if (mounted) setState(() => _isLoading = true);
@@ -109,8 +108,11 @@ class _WalletRechargeScreenState extends State<WalletRechargeScreen> {
         } else if (purchaseDetails.status == PurchaseStatus.purchased ||
                    purchaseDetails.status == PurchaseStatus.restored) {
           await _syncWallet(
-            gateway: 'Google Play',
+            gateway: purchaseDetails.status == PurchaseStatus.restored
+                ? 'Google Play (Restored)'
+                : 'Google Play',
             txnId: purchaseDetails.purchaseID ?? 'gplay_${DateTime.now().millisecondsSinceEpoch}',
+            productId: purchaseDetails.productID,
           );
         }
         if (purchaseDetails.pendingCompletePurchase) {
@@ -120,7 +122,11 @@ class _WalletRechargeScreenState extends State<WalletRechargeScreen> {
     }
   }
 
-  Future<void> _syncWallet({required String gateway, required String txnId}) async {
+  Future<void> _syncWallet({
+    required String gateway,
+    required String txnId,
+    String? productId,
+  }) async {
     final appState = context.read<AppState>();
     final myUid = appState.uid;
     if (myUid.isEmpty) {
@@ -128,9 +134,29 @@ class _WalletRechargeScreenState extends State<WalletRechargeScreen> {
       return;
     }
 
+    final matchedIndex = productId == null
+        ? _selectedPackageIndex
+        : _packages.indexWhere((pkg) => pkg.productId == productId);
+    if (matchedIndex == -1) {
+      if (mounted) setState(() => _isLoading = false);
+      return;
+    }
+    final matchedPackage = _packages[matchedIndex];
+    final amountToCredit = matchedPackage.amount;
+    final coinsToCredit =
+        matchedPackage.coins + matchedPackage.bonusCoins;
+
     try {
+      final rechargeDocRef =
+          FirebaseFirestore.instance.collection('recharge_history').doc(txnId);
+      final existingTxn = await rechargeDocRef.get();
+      if (existingTxn.exists) {
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+
       // 1. Credit coins in RTDB using atomic transaction
-      await UserDatabaseService.instance.addUserCoins(myUid, _totalCoinsCredited);
+      await UserDatabaseService.instance.addUserCoins(myUid, coinsToCredit);
 
       // 2. Fetch fresh user data from RTDB to guarantee 100% accurate balance sync (prevents double-addition)
       final updatedData = await UserDatabaseService.instance.getUser(myUid);
@@ -140,12 +166,12 @@ class _WalletRechargeScreenState extends State<WalletRechargeScreen> {
       }
 
       // 3. Save recharge history in Firestore as strictly requested
-      final rechargeDocRef = FirebaseFirestore.instance.collection('recharge_history').doc(txnId);
       await rechargeDocRef.set({
         'buyer_name': myUid,
         'userId': myUid,
-        'amount': _payableAmount,
-        'coinsCredited': _totalCoinsCredited,
+        'productId': matchedPackage.productId,
+        'amount': amountToCredit,
+        'coinsCredited': coinsToCredit,
         'gateway': gateway,
         'status': 'success',
         'timestamp': FieldValue.serverTimestamp(),
@@ -158,7 +184,7 @@ class _WalletRechargeScreenState extends State<WalletRechargeScreen> {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Payment Successful! ₹${_payableAmount.toStringAsFixed(0)} added to wallet.'),
+            content: Text('Payment Successful! ₹${amountToCredit.toStringAsFixed(0)} added to wallet.'),
             backgroundColor: const Color(0xFF16A34A),
             behavior: SnackBarBehavior.floating,
             duration: const Duration(seconds: 3),
@@ -205,6 +231,31 @@ class _WalletRechargeScreenState extends State<WalletRechargeScreen> {
       if (mounted) {
         setState(() => _isLoading = false);
         _showSnackBar("Failed to launch billing: $e", isError: true);
+      }
+    }
+  }
+
+  Future<void> _onRestorePurchasesPressed() async {
+    if (_isLoading) return;
+    setState(() => _isLoading = true);
+    try {
+      final appState = context.read<AppState>();
+      final count = await PurchaseRestoreService.instance
+          .restorePurchases(appState: appState);
+      if (mounted) {
+        _showSnackBar(
+          count > 0
+              ? 'Restored $count purchase(s) from Google Play!'
+              : 'No active purchases or subscriptions found to restore.',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        _showSnackBar('Restore failed: $e', isError: true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
       }
     }
   }
@@ -511,6 +562,21 @@ class _WalletRechargeScreenState extends State<WalletRechargeScreen> {
                       _buildTrustBadge(Icons.shield_outlined, '100% Safe'),
                       _buildTrustBadge(Icons.account_balance_outlined, 'Bank Approved'),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: _isLoading ? null : _onRestorePurchasesPressed,
+                    icon: const Icon(Icons.restore_rounded, size: 18, color: Color(0xFF475569)),
+                    label: const Text(
+                      'Restore Purchases',
+                      style: TextStyle(
+                        color: Color(0xFF475569),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ),
 

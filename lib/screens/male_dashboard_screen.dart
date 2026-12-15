@@ -24,6 +24,7 @@ import '../services/foreground_task_service.dart';
 import '../services/local_chat_database.dart';
 import '../services/user_database_service.dart';
 import '../services/general_feed_service.dart';
+import '../services/purchase_restore_service.dart';
 
 class MaleCallerDashboard extends StatefulWidget {
   const MaleCallerDashboard({super.key});
@@ -130,6 +131,7 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
       _fetchInitialWalletBalance();
       // Initialize Chat Listeners
       final appState = context.read<AppState>();
+      PurchaseRestoreService.instance.restorePurchases(appState: appState);
       final myUid = appState.uid;
       HybridChatService.instance.initListeners(myUid);
       LocalChatDatabase.instance.syncCallLogsFromFirestore(myUid);

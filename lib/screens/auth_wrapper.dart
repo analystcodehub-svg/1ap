@@ -13,6 +13,8 @@ import '../services/block_service.dart';
 import '../services/user_database_service.dart';
 
 class AuthWrapper extends StatefulWidget {
+  static Future<void>? pendingSetup;
+
   const AuthWrapper({super.key});
 
   @override
@@ -50,6 +52,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
     }
     
     if (user != null) {
+      if (AuthWrapper.pendingSetup != null) {
+        try {
+          await AuthWrapper.pendingSetup;
+        } catch (_) {}
+      }
       // User is logged in, check if they have a profile in Firestore
       try {
         final String? rawPhone = user.phoneNumber;
