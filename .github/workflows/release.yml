@@ -49,15 +49,26 @@ jobs:
         run: flutter pub get
 
       - name: Configure Keystore & Signing Key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/upload-keystore.jks
-          cp android/upload-keystore.jks android/app/upload-keystore.jks
-          cat <<EOF > android/key.properties
-          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
-          keyPassword=${{ secrets.KEY_PASSWORD }}
-          keyAlias=${{ secrets.KEY_ALIAS }}
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/upload-keystore.jks
+            cp android/upload-keystore.jks android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
           storeFile=../upload-keystore.jks
           EOF
+            echo "Configured Play Store release keystore."
+          else
+            rm -f android/key.properties android/upload-keystore.jks android/app/upload-keystore.jks
+            echo "KEYSTORE_BASE64 / KEY_ALIAS secret not set in this repo — falling back to debug signing."
+          fi
 
       - name: Install Android CMake 3.22.1
         run: |
