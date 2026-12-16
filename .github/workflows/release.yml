@@ -59,6 +59,16 @@ jobs:
           storeFile=../upload-keystore.jks
           EOF
 
+      - name: Install Android CMake 3.22.1
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmake;3.22.1"
+          else
+            sudo apt-get update && sudo apt-get install -y cmake
+          fi
+
       - name: Build APK (Release)
         run: flutter build apk --release
 
