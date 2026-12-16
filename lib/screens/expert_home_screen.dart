@@ -2,8 +2,10 @@ import "../utils/auto_start_helper.dart";
 import "../services/foreground_task_service.dart";
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -18,6 +20,7 @@ import '../services/local_chat_database.dart';
 import '../widgets/local_avatar_widget.dart';
 import '../screens/blocked_users_screen.dart';
 import '../services/user_database_service.dart';
+import '../services/call_service.dart';
 
 class ExpertHomeScreen extends StatefulWidget {
   final VoidCallback? onNavigateToChat;
@@ -31,6 +34,7 @@ class ExpertHomeScreen extends StatefulWidget {
 class _ExpertHomeScreenState extends State<ExpertHomeScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   bool _isAudioOn = false;
+  bool _isVideoOn = false;
   int _totalTalktimeMinutes = 0;
   double _redeemableBalance = 0.0;
   bool _isLoadingStats = true;
@@ -38,6 +42,7 @@ class _ExpertHomeScreenState extends State<ExpertHomeScreen>
   late final MatchmakingService _matchingService;
   StreamSubscription? _chatDbSubscription;
   StreamSubscription? _expertStatsSubscription;
+  StreamSubscription? _incomingCallSubscription;
 
   // Animations
   late AnimationController _pulseController;
@@ -180,13 +185,74 @@ class _ExpertHomeScreenState extends State<ExpertHomeScreen>
       if (!mounted) return;
     final appState = context.read<AppState>();
       setState(() => _isAudioOn = appState.isOnline);
+      SharedPreferences.getInstance().then((prefs) {
+        if (mounted) {
+          setState(() => _isVideoOn = prefs.getBool('isVideoOnline') ?? false);
+        }
+      });
       final String expertId = appState.uid;
       
-      // Initialize Chat Listeners for Female Expert
+      // Initialize Chat & Incoming Call Listeners for Female Expert
       if (expertId.isNotEmpty) {
         HybridChatService.instance.initListeners(expertId);
+        _startFemaleIncomingCallListener(expertId);
       }
     });
+  }
+
+  void _startFemaleIncomingCallListener(String expertId) {
+    _incomingCallSubscription?.cancel();
+    _incomingCallSubscription = CallService().listenForIncomingCalls(
+      expertId: expertId,
+      onCallReceived: (roomId, callerId) async {
+        const dbUrl = 'https://zegochat-c44b0.asia-southeast1.firebasedatabase.app';
+        String callerName = 'User';
+        bool isVideoCall = false;
+        bool isFreeIntro = false;
+        try {
+          final snap = await FirebaseDatabase.instanceFor(
+            app: FirebaseDatabase.instance.app,
+            databaseURL: dbUrl,
+          ).ref('calls/$roomId').get();
+          if (snap.exists && snap.value is Map) {
+            final d = Map<String, dynamic>.from(snap.value as Map);
+            final rName = d['callerName']?.toString().trim();
+            if (rName != null && rName.isNotEmpty && rName != 'null') {
+              callerName = rName;
+            }
+            isVideoCall = d['isVideoCall'] == true ||
+                d['isVideoCall'] == 'true' ||
+                d['callType'] == 'video';
+            isFreeIntro = d['isFreeIntroCall'] == true || d['isFreeIntroCall'] == 'true';
+          }
+        } catch (_) {}
+
+        if (!_isAudioOn && !_isVideoOn && !isFreeIntro) {
+          return;
+        }
+        if (isVideoCall && !_isVideoOn && !isFreeIntro) {
+          return;
+        }
+
+        if (callerName == 'User') {
+          try {
+            final u = await UserDatabaseService.instance.getUser(callerId);
+            final uName = u?['nickname']?.toString().trim();
+            if (uName != null && uName.isNotEmpty) callerName = uName;
+          } catch (_) {}
+        }
+
+        await showBackgroundIncomingCallNotification(
+          callRoomId: roomId,
+          callerId: callerId,
+          callerName: callerName,
+          isVideoCall: isVideoCall,
+          isFreeIntroCall: isFreeIntro,
+          isMaleReceiver: false,
+          dbUrl: dbUrl,
+        );
+      },
+    );
   }
 
   @override
@@ -195,6 +261,7 @@ class _ExpertHomeScreenState extends State<ExpertHomeScreen>
     // HybridChatService.instance.dispose();
     _chatDbSubscription?.cancel();
     _expertStatsSubscription?.cancel();
+    _incomingCallSubscription?.cancel();
     _pulseController.dispose();
     _cardSlideController.dispose();
     super.dispose();
@@ -325,6 +392,7 @@ class _ExpertHomeScreenState extends State<ExpertHomeScreen>
           'pricePerMin': 4,
           'languages': appState.primaryLanguage,
           'rating': 4.8,
+          'isAudioOnline': value,
         });
         debugPrint('[STATUS] Updated new RTDB experts/$expertId');
       } catch (e) {
@@ -332,10 +400,16 @@ class _ExpertHomeScreenState extends State<ExpertHomeScreen>
       }
 
       // Language bucket in the NEW RTDB (feeds the male dashboard).
-      // Separate from the call/queue logic above so it can never affect it.
+      // Keep expert in bucket if either Audio OR Video is ON.
       try {
-        if (value) {
+        if (value || _isVideoOn) {
           await UserDatabaseService.instance.joinExpertBucket(expertId, appState.primaryLanguage);
+          await UserDatabaseService.instance.updateExpertBucketCallFlags(
+            expertId,
+            appState.primaryLanguage,
+            isAudioOnline: value,
+            isVideoOnline: _isVideoOn,
+          );
         } else {
           await UserDatabaseService.instance.leaveExpertBucket(expertId, appState.primaryLanguage);
         }
@@ -351,6 +425,68 @@ class _ExpertHomeScreenState extends State<ExpertHomeScreen>
     } else {
       // Stop keeping the app alive if expert goes offline
       ForegroundTaskService.stopService();
+    }
+  }
+
+  Future<void> _updateVideoOnlineStatus(bool value) async {
+    if (value) {
+      final hasCamera = await Permission.camera.request().isGranted;
+      if (!hasCamera) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Camera permission is required for video calls.')),
+          );
+        }
+        setState(() => _isVideoOn = false);
+        return;
+      }
+
+      final hasMic = await Permission.microphone.request().isGranted;
+      if (!hasMic) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Microphone permission is required for video calls.')),
+          );
+        }
+        setState(() => _isVideoOn = false);
+        return;
+      }
+    }
+
+    if (!mounted) return;
+    setState(() => _isVideoOn = value);
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('isVideoOnline', value);
+
+    if (!mounted) return;
+    final appState = context.read<AppState>();
+    final expertId = appState.uid;
+    if (expertId.isNotEmpty) {
+      try {
+        await UserDatabaseService.instance.updateExpert(expertId, {
+          'isVideoOnline': value,
+          'isAudioOnline': _isAudioOn,
+        });
+        await FirebaseDatabase.instanceFor(
+          app: FirebaseDatabase.instance.app,
+          databaseURL: 'https://zegochat-c44b0.asia-southeast1.firebasedatabase.app',
+        ).ref('status/$expertId').update({'isVideoOnline': value});
+
+        if (value || _isAudioOn) {
+          await UserDatabaseService.instance.joinExpertBucket(expertId, appState.primaryLanguage);
+          await UserDatabaseService.instance.updateExpertBucketCallFlags(
+            expertId,
+            appState.primaryLanguage,
+            isAudioOnline: _isAudioOn,
+            isVideoOnline: value,
+          );
+        } else {
+          await UserDatabaseService.instance.leaveExpertBucket(expertId, appState.primaryLanguage);
+        }
+      } catch (e) {
+        debugPrint('[STATUS] ERROR updating video online status: $e');
+      }
     }
   }
 
@@ -781,6 +917,81 @@ class _ExpertHomeScreenState extends State<ExpertHomeScreen>
                     inactiveTrackColor:
                         AppColors.textGrey.withValues(alpha: 0.3),
                     onChanged: (val) => _updateOnlineStatus(val),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Video Calls Toggle Box
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                color: _isVideoOn
+                    ? const Color(0xFF7C3AED).withValues(alpha: 0.08)
+                    : AppColors.bgLight,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: _isVideoOn
+                      ? const Color(0xFF7C3AED).withValues(alpha: 0.45)
+                      : Colors.transparent,
+                  width: 1.5,
+                ),
+              ),
+              child: Row(
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 300),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: _isVideoOn
+                          ? const Color(0xFF7C3AED).withValues(alpha: 0.15)
+                          : AppColors.lightBlueBg,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      _isVideoOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
+                      color: _isVideoOn
+                          ? const Color(0xFF7C3AED)
+                          : AppColors.primaryBlue,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Video Calls',
+                            style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.textDark)),
+                        const SizedBox(height: 2),
+                        Text(
+                          _isVideoOn
+                              ? 'You are receiving video calls'
+                              : 'Turn on to receive video calls',
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: _isVideoOn
+                                  ? const Color(0xFF7C3AED)
+                                  : AppColors.textGrey),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(
+                    value: _isVideoOn,
+                    activeTrackColor: const Color(0xFF7C3AED),
+                    activeThumbColor: Colors.white,
+                    inactiveThumbColor: Colors.white,
+                    inactiveTrackColor:
+                        AppColors.textGrey.withValues(alpha: 0.3),
+                    onChanged: (val) => _updateVideoOnlineStatus(val),
                   ),
                 ],
               ),

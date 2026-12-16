@@ -8,6 +8,8 @@ class ExpertCard extends StatelessWidget {
   final VoidCallback onChatTap;
   final VoidCallback? onVideoCallTap;
   final bool isOnline;
+  final bool showAudioButton;
+  final bool showVideoButton;
   final int age;
   final String? avatarUrl;
   final int avatarIndex;
@@ -21,6 +23,8 @@ class ExpertCard extends StatelessWidget {
     required this.onChatTap,
     this.onVideoCallTap,
     this.isOnline = true,
+    this.showAudioButton = true,
+    this.showVideoButton = false,
     this.age = 22,
     this.avatarUrl,
     this.avatarIndex = 1,
@@ -172,70 +176,74 @@ class ExpertCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: onCallTap,
-                          icon: const Icon(Icons.call_rounded, size: 15),
-                          label: const FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              'Call',
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
+                      if (showAudioButton) ...[
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: onCallTap,
+                            icon: const Icon(Icons.call_rounded, size: 15),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Call',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF16A34A),
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF16A34A),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                              minimumSize: const Size(0, 36),
                             ),
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                            minimumSize: const Size(0, 36),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: onVideoCallTap ??
-                              () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Video call coming soon!'),
-                                    duration: Duration(seconds: 2),
-                                  ),
-                                );
-                              },
-                          icon: const Icon(Icons.videocam_rounded, size: 15),
-                          label: const FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              'Video',
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
+                      ],
+                      if (showVideoButton) ...[
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: onVideoCallTap ??
+                                () {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Video call coming soon!'),
+                                      duration: Duration(seconds: 2),
+                                    ),
+                                  );
+                                },
+                            icon: const Icon(Icons.videocam_rounded, size: 15),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Video',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF7C3AED),
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF7C3AED),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                              minimumSize: const Size(0, 36),
                             ),
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                            minimumSize: const Size(0, 36),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ],

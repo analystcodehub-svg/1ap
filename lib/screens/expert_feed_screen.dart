@@ -248,94 +248,101 @@ class _ExpertFeedScreenState extends State<ExpertFeedScreen> {
               final String nickname = expert['nickname'] ?? 'Unknown';
               final String language = expert['language'] ?? 'Hindi';
               final bool isOnline = expert['isOnline'] ?? true;
+              final bool showAudioButton = expert['isAudioOnline'] != false;
+              final bool showVideoButton = expert['isVideoOnline'] == true;
               final int age = expert['age'] ?? 22;
               final String? avatarUrl = expert['avatarUrl'];
               final int avatarIndex = expert['avatarIndex'] ?? 1;
-              
+
+              Future<void> placeCall({required bool isVideoCall}) async {
+                debugPrint('${isVideoCall ? "Video" : "Audio"} call tapped for ${expert['nickname']} with ID ${expert['id']}');
+
+                final appState = context.read<AppState>();
+                final balance = appState.coinBalance;
+                const overridePricePerMin = 4.0;
+
+                if (balance < (overridePricePerMin * 10).toInt()) {
+                  if (!context.mounted) return;
+                  showDialog(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: const Text(
+                        'Insufficient Balance',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      content: Text(
+                        'Your balance is ₹${(balance / 10).toStringAsFixed(1)}. You need at least ₹$overridePricePerMin to place a call.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text(
+                            'Cancel',
+                            style: TextStyle(color: Colors.grey),
+                          ),
+                        ),
+                        ElevatedButton(
+                          onPressed: () {
+                            Navigator.pop(context);
+                            Navigator.push(context, MaterialPageRoute(builder: (context) => const WalletRechargeScreen()));
+                          },
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF4F46E5)),
+                          child: const Text('Recharge'),
+                        ),
+                      ],
+                    ),
+                  );
+                  return;
+                }
+
+                final expertId = expert['id'];
+                try {
+                  final data = await UserDatabaseService.instance.getExpert(expertId);
+                  if (data != null && context.mounted) {
+                    final expertObj = FemaleExpert(
+                      id: expertId,
+                      nickname: data['nickname'] ?? nickname,
+                      pricePerMin: (data['pricePerMin'] as num?)?.toInt() ?? 4,
+                      languages: data['languages'] ?? 'Hindi',
+                      rating: (data['rating'] ?? 4.5).toDouble(),
+                      isOnline: true,
+                      age: (data['age'] as num?)?.toInt() ?? 22,
+                      avatarUrl: data['profileImageUrl'] ?? data['avatarUrl'],
+                      avatarIndex: (data['avatarIndex'] as num?)?.toInt() ?? 1,
+                    );
+
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => MatchmakingScreen(
+                          requestedExpert: expertObj,
+                          isRandomMode: false,
+                          isVideoCall: isVideoCall,
+                        ),
+                      ),
+                    );
+                  } else if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Expert details not found in Firestore.')));
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                  }
+                }
+              }
+
               return ExpertCard(
                 expertId: expert['id'] ?? '',
                 nickname: nickname,
                 language: language,
                 isOnline: isOnline,
+                showAudioButton: showAudioButton,
+                showVideoButton: showVideoButton,
                 age: age,
                 avatarUrl: avatarUrl,
                 avatarIndex: avatarIndex,
-                onCallTap: () async {
-                  debugPrint('Call button tapped for ${expert['nickname']} with ID ${expert['id']}');
-                  
-                  final appState = context.read<AppState>();
-                  final balance = appState.coinBalance;
-                  const overridePricePerMin = 4.0;
-                  
-                  if (balance < (overridePricePerMin * 10).toInt()) {
-                    if (!context.mounted) return;
-                    showDialog(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text(
-                          'Insufficient Balance',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        content: Text(
-                          'Your balance is ₹${(balance / 10).toStringAsFixed(1)}. You need at least ₹$overridePricePerMin to place a call.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text(
-                              'Cancel',
-                              style: TextStyle(color: Colors.grey),
-                            ),
-                          ),
-                          ElevatedButton(
-                            onPressed: () {
-                              Navigator.pop(context);
-                              Navigator.push(context, MaterialPageRoute(builder: (context) => const WalletRechargeScreen()));
-                            },
-                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF4F46E5)),
-                            child: const Text('Recharge'),
-                          ),
-                        ],
-                      ),
-                    );
-                    return;
-                  }
-
-                  final expertId = expert['id'];
-                  try {
-                    final data = await UserDatabaseService.instance.getExpert(expertId);
-                    if (data != null && context.mounted) {
-                      final expertObj = FemaleExpert(
-                        id: expertId,
-                        nickname: data['nickname'] ?? nickname,
-                        pricePerMin: (data['pricePerMin'] as num?)?.toInt() ?? 4,
-                        languages: data['languages'] ?? 'Hindi',
-                        rating: (data['rating'] ?? 4.5).toDouble(),
-                        isOnline: true,
-                        age: (data['age'] as num?)?.toInt() ?? 22,
-                        avatarUrl: data['profileImageUrl'] ?? data['avatarUrl'],
-                        avatarIndex: (data['avatarIndex'] as num?)?.toInt() ?? 1,
-                      );
-                      
-                      
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => MatchmakingScreen(
-                            requestedExpert: expertObj,
-                            isRandomMode: false,
-                          ),
-                        ),
-                      );
-                    } else if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Expert details not found in Firestore.')));
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
-                    }
-                  }
-                },
+                onCallTap: () => placeCall(isVideoCall: false),
+                onVideoCallTap: () => placeCall(isVideoCall: true),
                 onChatTap: () {
                   final appState = context.read<AppState>();
                   final String myUid = appState.uid;

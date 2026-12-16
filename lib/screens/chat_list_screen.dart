@@ -6,6 +6,7 @@ import '../providers/app_state.dart';
 import '../services/local_chat_database.dart';
 import '../widgets/local_avatar_widget.dart';
 import 'hybrid_chat_screen.dart';
+import 'active_call_page.dart';
 import '../services/user_database_service.dart';
 import '../services/matchmaking_service.dart';
 import '../services/foreground_task_service.dart';
@@ -839,6 +840,23 @@ class _ChatListScreenState extends State<ChatListScreen> with SingleTickerProvid
             avatarIndex: avatarIndex,
             isOnline: isOnline,
             onDisabledTap: () => _showGoOnlinePrompt(context, appState),
+            onAudioCallTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => ActiveCallPage(
+                    callerId: myUid,
+                    receiverId: targetUid,
+                    nickname: nickname,
+                    avatarUrl: avatarUrl,
+                    avatarIndex: avatarIndex,
+                    isCaller: true,
+                    isVideoCall: false,
+                    pricePerMin: 4.0,
+                  ),
+                ),
+              );
+            },
             onMessageTap: () {
               Navigator.push(
                 context,
@@ -849,6 +867,23 @@ class _ChatListScreenState extends State<ChatListScreen> with SingleTickerProvid
                     otherUserName: nickname,
                     otherUserAvatarUrl: avatarUrl,
                     otherUserAvatarIndex: avatarIndex,
+                  ),
+                ),
+              );
+            },
+            onVideoCallTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => ActiveCallPage(
+                    callerId: myUid,
+                    receiverId: targetUid,
+                    nickname: nickname,
+                    avatarUrl: avatarUrl,
+                    avatarIndex: avatarIndex,
+                    isCaller: true,
+                    isVideoCall: true,
+                    pricePerMin: 4.0,
                   ),
                 ),
               );
@@ -869,7 +904,9 @@ class _ChatListScreenState extends State<ChatListScreen> with SingleTickerProvid
     int? avatarIndex,
     bool isOnline = true,
     VoidCallback? onDisabledTap,
+    required VoidCallback onAudioCallTap,
     required VoidCallback onMessageTap,
+    required VoidCallback onVideoCallTap,
   }) {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -936,55 +973,78 @@ class _ChatListScreenState extends State<ChatListScreen> with SingleTickerProvid
             ),
             const SizedBox(width: 10),
 
-            // Blue Message Button
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: isOnline ? onMessageTap : onDisabledTap,
-                borderRadius: BorderRadius.circular(16),
-                child: Ink(
-                  height: 40,
-                  width: 40,
-                  decoration: BoxDecoration(
-                    gradient: isOnline
-                        ? const LinearGradient(
-                            colors: [Color(0xFF3B82F6), Color(0xFF2563EB)],
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                          )
-                        : const LinearGradient(
-                            colors: [Color(0xFFE2E8F0), Color(0xFFCBD5E1)],
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                          ),
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: isOnline
-                        ? [
-                            BoxShadow(
-                              color: const Color(0xFF3B82F6).withValues(alpha: 0.35),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.04),
-                              blurRadius: 4,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                  ),
-                  child: Center(
-                    child: Icon(
-                      Icons.chat_bubble_rounded,
-                      color: isOnline ? Colors.white : const Color(0xFF94A3B8),
-                      size: 19,
-                    ),
-                  ),
+            // Audio, Message, Video Buttons
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildGeneralActionButton(
+                  icon: Icons.call_rounded,
+                  colors: const [Color(0xFF22C55E), Color(0xFF16A34A)],
+                  isOnline: isOnline,
+                  onTap: isOnline ? onAudioCallTap : onDisabledTap,
                 ),
-              ),
+                const SizedBox(width: 6),
+                _buildGeneralActionButton(
+                  icon: Icons.chat_bubble_rounded,
+                  colors: const [Color(0xFF3B82F6), Color(0xFF2563EB)],
+                  isOnline: isOnline,
+                  onTap: isOnline ? onMessageTap : onDisabledTap,
+                ),
+                const SizedBox(width: 6),
+                _buildGeneralActionButton(
+                  icon: Icons.videocam_rounded,
+                  colors: const [Color(0xFF8B5CF6), Color(0xFF7C3AED)],
+                  isOnline: isOnline,
+                  onTap: isOnline ? onVideoCallTap : onDisabledTap,
+                ),
+              ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGeneralActionButton({
+    required IconData icon,
+    required List<Color> colors,
+    required bool isOnline,
+    VoidCallback? onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Ink(
+          height: 36,
+          width: 36,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: isOnline
+                  ? colors
+                  : const [Color(0xFFE2E8F0), Color(0xFFCBD5E1)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: isOnline
+                ? [
+                    BoxShadow(
+                      color: colors.first.withValues(alpha: 0.3),
+                      blurRadius: 5,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Center(
+            child: Icon(
+              icon,
+              color: isOnline ? Colors.white : const Color(0xFF94A3B8),
+              size: 18,
+            ),
+          ),
         ),
       ),
     );

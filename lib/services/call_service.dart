@@ -93,6 +93,23 @@ class CallService {
   MediaStream? get localStream => _localStream;
   MediaStream? get remoteStream => _remoteStream;
 
+  /// Toggle local video camera track on/off during a video call
+  void setVideoEnabled(bool enabled) {
+    if (_localStream == null) return;
+    for (final track in _localStream!.getVideoTracks()) {
+      track.enabled = enabled;
+    }
+  }
+
+  /// Switch between front and back camera during a video call
+  Future<void> switchCamera() async {
+    if (_localStream == null) return;
+    final videoTracks = _localStream!.getVideoTracks();
+    if (videoTracks.isNotEmpty) {
+      await Helper.switchCamera(videoTracks.first);
+    }
+  }
+
   /// Listen for incoming calls for an expert.
   /// Trigger [onCallReceived] when another user creates a call with status 'calling'.
   StreamSubscription<DatabaseEvent> listenForIncomingCalls({
@@ -135,6 +152,7 @@ class CallService {
     Function(RTCIceConnectionState state)? onIceConnectionState,
     int? callerCoins,
     double pricePerMin = 4.0,
+    bool isVideoCall = false,
     Map<String, dynamic>? extraRoomData,
   }) async {
     onRemoteStreamListener = onRemoteStream;
@@ -154,7 +172,14 @@ class CallService {
             'noiseSuppression': true,
             'autoGainControl': true,
           },
-          'video': false,
+          'video': isVideoCall
+              ? {
+                  'facingMode': 'user',
+                  'width': {'ideal': 640},
+                  'height': {'ideal': 480},
+                  'frameRate': {'ideal': 24},
+                }
+              : false,
         }),
         createPeerConnection(_iceConfiguration),
       ]);
@@ -220,7 +245,7 @@ class CallService {
       // 7. Generate SDP Offer
       final RTCSessionDescription offer = await _peerConnection!.createOffer({
         'offerToReceiveAudio': true,
-        'offerToReceiveVideo': false,
+        'offerToReceiveVideo': isVideoCall,
       });
       await _peerConnection!.setLocalDescription(offer);
 
@@ -233,6 +258,8 @@ class CallService {
         'callerId': callerId,
         'receiverId': expertId,
         'status': 'calling',
+        'callType': isVideoCall ? 'video' : 'audio',
+        'isVideoCall': isVideoCall,
         'callerCoins': ?callerCoins,
         'pricePerMin': pricePerMin,
         ...?extraRoomData,
@@ -337,6 +364,7 @@ class CallService {
     required Function(MediaStream stream) onRemoteStream,
     required Function() onCallEnded,
     Function(RTCIceConnectionState state)? onIceConnectionState,
+    bool isVideoCall = false,
   }) async {
     onRemoteStreamListener = onRemoteStream;
     onCallEndedListener = onCallEnded;
@@ -358,7 +386,14 @@ class CallService {
             'noiseSuppression': true,
             'autoGainControl': true,
           },
-          'video': false,
+          'video': isVideoCall
+              ? {
+                  'facingMode': 'user',
+                  'width': {'ideal': 640},
+                  'height': {'ideal': 480},
+                  'frameRate': {'ideal': 24},
+                }
+              : false,
         }),
         createPeerConnection(_iceConfiguration),
       ]);

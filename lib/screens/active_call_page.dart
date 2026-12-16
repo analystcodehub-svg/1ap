@@ -14,7 +14,6 @@ import '../services/block_service.dart';
 import '../services/user_database_service.dart';
 import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:vibration/vibration.dart';
 import '../services/notification_service.dart';
 import 'wallet_recharge_screen.dart';
 
@@ -79,8 +78,13 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
 
   bool _isMuted = false;
   bool _isSpeakerOn = false;
+  bool _isCameraOff = false;
   bool _isHangingUp = false;
   bool _isHangupHandled = false;
+
+  RTCVideoRenderer? _localRenderer;
+  RTCVideoRenderer? _remoteRenderer;
+  bool _renderersInitialized = false;
 
   late bool _isFreeIntroCall;
   late bool _isVideoCall;
@@ -146,20 +150,11 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
           prefs.setBool('is_in_incoming_call_$_roomId', true);
         });
       }
+      stopIncomingCallNotificationAndRingtone(_roomId);
       _resolveRemoteData();
       _callAccepted = widget.autoAccept;
       if (!widget.autoAccept) {
         _statusMessage = _isVideoCall ? 'Incoming Video Call...' : 'Incoming Audio Call...';
-        FlutterRingtonePlayer().play(
-          android: AndroidSounds.ringtone,
-          ios: IosSounds.glass,
-          looping: true,
-          volume: 1.0,
-          asAlarm: true,
-        );
-        _vibrateTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-          Vibration.vibrate(duration: 1000);
-        });
       }
     }
     
@@ -388,6 +383,39 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
     });
   }
 
+  Future<void> _ensureVideoRenderers() async {
+    if (!_isVideoCall || _renderersInitialized) return;
+    _localRenderer = RTCVideoRenderer();
+    _remoteRenderer = RTCVideoRenderer();
+    await _localRenderer!.initialize();
+    await _remoteRenderer!.initialize();
+    _renderersInitialized = true;
+    _syncVideoRenderers();
+  }
+
+  void _syncVideoRenderers([MediaStream? remote]) {
+    if (!_renderersInitialized) return;
+    if (_localRenderer != null && _callService.localStream != null) {
+      _localRenderer!.srcObject = _callService.localStream;
+    }
+    final remoteStream = remote ?? _callService.remoteStream;
+    if (_remoteRenderer != null && remoteStream != null) {
+      _remoteRenderer!.srcObject = remoteStream;
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _toggleCamera() {
+    setState(() {
+      _isCameraOff = !_isCameraOff;
+    });
+    _callService.setVideoEnabled(!_isCameraOff);
+  }
+
+  Future<void> _switchCamera() async {
+    await _callService.switchCamera();
+  }
+
   Future<void> _initRenderersAndCall() async {
     try {
       final status = await Permission.microphone.request();
@@ -400,9 +428,24 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
         return;
       }
 
-      // Audio-only call: no RTCVideoRenderer surfaces are initialized
-      // (saves ~100-200ms of GL texture setup). WebRTC plays remote audio
-      // tracks automatically without a renderer.
+      if (_isVideoCall) {
+        final camStatus = await Permission.camera.request();
+        if (camStatus != PermissionStatus.granted) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Camera permission is required for video calling.')),
+            );
+          }
+          _hangupLocal();
+          return;
+        }
+        await _ensureVideoRenderers();
+        if (_isSpeakerOn == false) {
+          _isSpeakerOn = true;
+          Helper.setSpeakerphoneOn(true);
+        }
+      }
+
       if (widget.preStartedCallService != null) {
         await _initCall();
         return;
@@ -441,9 +484,11 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
             callerId: widget.callerId,
             callerCoins: maleCoins,
             pricePerMin: widget.pricePerMin,
+            isVideoCall: _isVideoCall,
             extraRoomData: extra,
             onRemoteStream: (stream) {
               if (mounted) {
+                _syncVideoRenderers(stream);
                 _markCallConnected();
               }
             },
@@ -500,6 +545,7 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
                 data['isVideoCall'] == 'true' ||
                 data['callType'] == 'video') {
               _isVideoCall = true;
+              _ensureVideoRenderers();
             }
             if (data['maxDurationSeconds'] != null) {
               _maxDurationSeconds = (data['maxDurationSeconds'] as num).toInt();
@@ -639,6 +685,7 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
       _callService.updateListeners(
         onRemoteStream: (stream) {
           if (mounted) {
+            _syncVideoRenderers(stream);
             _markCallConnected();
           }
         },
@@ -646,6 +693,7 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
         onRinging: _onRemoteRingingReceived,
         onIceConnectionState: _handleIceConnectionState,
       );
+      _syncVideoRenderers();
 
       if (mounted) {
         if (_callService.remoteStream != null) {
@@ -776,16 +824,37 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
         return;
       }
 
+      if (_isVideoCall) {
+        final camStatus = await Permission.camera.request();
+        if (camStatus != PermissionStatus.granted) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Camera permission is required for video calling.')),
+            );
+          }
+          _hangupLocal();
+          return;
+        }
+        await _ensureVideoRenderers();
+        if (!_isSpeakerOn) {
+          _isSpeakerOn = true;
+          Helper.setSpeakerphoneOn(true);
+        }
+      }
+
       await _callService.acceptCall(
         callRoomId: _roomId!,
+        isVideoCall: _isVideoCall,
         onRemoteStream: (stream) {
           if (mounted) {
+            _syncVideoRenderers(stream);
             _markCallConnected();
           }
         },
         onCallEnded: _hangupLocal,
         onIceConnectionState: _handleIceConnectionState,
       );
+      _syncVideoRenderers();
     } catch (e) {
       debugPrint('[ActiveCallPage] Error accepting call: $e');
       if (mounted) {
@@ -1168,6 +1237,8 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
     _roomStatusSub?.cancel();
     _rippleController.dispose();
     _balanceSub?.cancel();
+    _localRenderer?.dispose();
+    _remoteRenderer?.dispose();
     _callService.disposeCall();
     // Release wakelock when call ends so screen can sleep normally
     WakelockPlus.disable();
@@ -1201,6 +1272,8 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
       );
     }
 
+    final bool isMaleReceiver = context.read<AppState>().selectedGender != 'Female';
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: callOverlayStyle,
       child: WillPopScope(
@@ -1209,11 +1282,30 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
         return false;
       },
       child: Scaffold(
-      backgroundColor: const Color(0xFF1C1C1E),
+      backgroundColor: !widget.isCaller && !isMaleReceiver
+          ? Colors.black
+          : const Color(0xFF1C1C1E),
       body: Stack(
         fit: StackFit.expand,
         children: [
-          if (!widget.isCaller) ...[
+          if (_isVideoCall &&
+              _renderersInitialized &&
+              _isConnected &&
+              _remoteRenderer?.srcObject != null)
+            RTCVideoView(
+              _remoteRenderer!,
+              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+            )
+          else if (_isVideoCall &&
+              _renderersInitialized &&
+              widget.isCaller &&
+              _localRenderer?.srcObject != null)
+            RTCVideoView(
+              _localRenderer!,
+              mirror: true,
+              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+            )
+          else if (!widget.isCaller && isMaleReceiver) ...[
             Builder(
               builder: (context) {
                 final int safeIndex =
@@ -1664,6 +1756,20 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
                           isActive: _isMuted,
                           onTap: _toggleMute,
                         ),
+                        if (_isVideoCall) ...[
+                          _buildCallActionCircle(
+                            icon: _isCameraOff ? Icons.videocam_off_rounded : Icons.videocam_rounded,
+                            label: _isCameraOff ? 'Cam On' : 'Cam Off',
+                            isActive: _isCameraOff,
+                            onTap: _toggleCamera,
+                          ),
+                          _buildCallActionCircle(
+                            icon: Icons.cameraswitch_rounded,
+                            label: 'Flip',
+                            isActive: false,
+                            onTap: _switchCamera,
+                          ),
+                        ],
                         _buildCallActionCircle(
                           icon: _isSpeakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded,
                           label: 'Speaker',
@@ -1688,6 +1794,30 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
           ),
         ),
       ),
+          if (_isVideoCall &&
+              _renderersInitialized &&
+              _isConnected &&
+              _localRenderer?.srcObject != null)
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 56,
+              right: 16,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  width: 108,
+                  height: 152,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.white54, width: 1.5),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: RTCVideoView(
+                    _localRenderer!,
+                    mirror: true,
+                    objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
       ),

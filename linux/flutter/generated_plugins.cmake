@@ -4,6 +4,7 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   auto_start_flutter
+  file_selector_linux
   flutter_webrtc
   record_linux
 )

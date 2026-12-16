@@ -37,6 +37,9 @@ class AppState extends ChangeNotifier {
   int _avatarIndex = 1;
   int get avatarIndex => _avatarIndex;
 
+  String? _avatarUrl;
+  String? get avatarUrl => _avatarUrl;
+
   String _primaryLanguage = 'Hindi';
   String get primaryLanguage => _primaryLanguage;
 
@@ -98,6 +101,11 @@ class AppState extends ChangeNotifier {
 
   void setAvatarIndex(int index) {
     _avatarIndex = index;
+    notifyListeners();
+  }
+
+  void setAvatarUrl(String? url) {
+    _avatarUrl = url;
     notifyListeners();
   }
 

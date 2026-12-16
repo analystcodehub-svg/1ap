@@ -205,7 +205,8 @@ exports.onCallInitiated = functions.region("asia-south1").database
     };
 
     try {
-      await sendFcmMessage(fcmToken, fcmData, notificationPayload, true);
+      // Data-only push so background handler creates exactly ONE custom notification
+      await sendFcmMessage(fcmToken, fcmData, null, true);
       functions.logger.info(
         `[onCallInitiated] High-priority call push sent to '${receiverId}'.`
       );

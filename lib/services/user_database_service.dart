@@ -284,12 +284,35 @@ class UserDatabaseService {
         'nickname': profile?['nickname'] ?? 'Expert',
         'age': (profile?['age'] as num?)?.toInt() ?? 22,
         'avatarIndex': (profile?['avatarIndex'] as num?)?.toInt() ?? 1,
+        'isAudioOnline': (profile?['isAudioOnline'] ?? true) == true,
+        'isVideoOnline': (profile?['isVideoOnline'] ?? false) == true,
         if (avatarUrl is String && avatarUrl.isNotEmpty) 'avatarUrl': avatarUrl,
         'timestamp': ServerValue.timestamp,
       });
       await ref.onDisconnect().remove();
     } catch (e) {
       debugPrint('Error publishing expert bucket entry for $expertId: $e');
+    }
+  }
+
+  /// Updates isAudioOnline / isVideoOnline flags on an existing bucket entry.
+  Future<void> updateExpertBucketCallFlags(
+    String expertId,
+    String language, {
+    bool? isAudioOnline,
+    bool? isVideoOnline,
+  }) async {
+    if (expertId.isEmpty) return;
+    try {
+      final ref = expertBucketsRef.child(bucketKeyFor(language)).child(expertId);
+      final updates = <String, dynamic>{};
+      if (isAudioOnline != null) updates['isAudioOnline'] = isAudioOnline;
+      if (isVideoOnline != null) updates['isVideoOnline'] = isVideoOnline;
+      if (updates.isNotEmpty) {
+        await ref.update(updates);
+      }
+    } catch (e) {
+      debugPrint('Error updating bucket call flags for $expertId: $e');
     }
   }
 

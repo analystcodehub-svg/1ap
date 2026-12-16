@@ -2,7 +2,6 @@ import "package:flutter/services.dart";
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'active_call_page.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -36,7 +35,6 @@ class MaleCallerDashboard extends StatefulWidget {
 class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsBindingObserver {
   bool _isNotificationPermissionGranted = true;
   bool _isIncomingCallActive = false;
-  bool _isAppInForeground = true;
   // Removed unused _callService
 
   // Navigation & filter states
@@ -209,12 +207,7 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _isAppInForeground = true;
       _checkAndPromptNotification();
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden) {
-      _isAppInForeground = false;
     }
   }
 
@@ -930,47 +923,20 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
     final callerAvatarUrl = callerInfo['avatarUrl'] as String?;
     final callerAvatarIndex = (callerInfo['avatarIndex'] as num?)?.toInt() ?? 1;
     final isVideoCall = callerInfo['isVideoCall'] == true;
-    final myUid = context.read<AppState>().uid;
 
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    final isInForeground = _isAppInForeground &&
-        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
-
-    if (!isInForeground) {
-      await showBackgroundIncomingCallNotification(
-        callRoomId: roomId,
-        callerId: callerId,
-        callerName: callerName,
-        callerAvatar: callerAvatarUrl,
-        callerAvatarIndex: callerAvatarIndex,
-        isVideoCall: isVideoCall,
-        isFreeIntroCall: isIntro,
-        dbUrl: dbUrl,
-      );
-      _isIncomingCallActive = false;
-      return;
-    }
-
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => ActiveCallPage(
-          callRoomId: roomId,
-          callerId: callerId,
-          receiverId: myUid,
-          nickname: callerName,
-          avatarUrl: callerAvatarUrl,
-          avatarIndex: callerAvatarIndex,
-          isCaller: false,
-          pricePerMin: 0.0,
-          isFreeIntroCall: isIntro,
-          isVideoCall: isVideoCall,
-          callDatabaseURL: dbUrl,
-          autoAccept: false,
-        ),
-      ),
+    // Always show ONLY a single notification (foreground & background) with 15s ringtone.
+    // Tapping the notification opens ActiveCallPage with the girl's full-screen background.
+    await showBackgroundIncomingCallNotification(
+      callRoomId: roomId,
+      callerId: callerId,
+      callerName: callerName,
+      callerAvatar: callerAvatarUrl,
+      callerAvatarIndex: callerAvatarIndex,
+      isVideoCall: isVideoCall,
+      isFreeIntroCall: isIntro,
+      isMaleReceiver: true,
+      dbUrl: dbUrl,
     );
-
     _isIncomingCallActive = false;
   }
 

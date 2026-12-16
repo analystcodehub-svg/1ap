@@ -4,6 +4,7 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   auto_start_flutter
+  file_selector_windows
   firebase_core
   cloud_firestore
   firebase_auth

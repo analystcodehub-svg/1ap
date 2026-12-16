@@ -13,9 +13,6 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
-import 'package:flutter_callkit_incoming/entities/call_kit_params.dart';
-import 'package:flutter_callkit_incoming/entities/android_params.dart';
-import 'package:flutter_callkit_incoming/entities/ios_params.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -259,17 +256,13 @@ void notificationTapBackground(NotificationResponse details) async {
       final dbUrl = data['dbUrl'] as String?;
 
       if (details.actionId == 'action_decline') {
-        FlutterRingtonePlayer().stop();
-        dismissCallKitScreen();
+        await stopIncomingCallNotificationAndRingtone(callRoomId);
         if (callRoomId.isNotEmpty) {
-          FlutterLocalNotificationsPlugin().cancel(id: callRoomId.hashCode.abs());
           CallService(databaseURL: dbUrl).endCall(callRoomId);
         }
       } else if (details.actionId == 'action_accept') {
-        FlutterRingtonePlayer().stop();
-        dismissCallKitScreen();
+        await stopIncomingCallNotificationAndRingtone(callRoomId);
         if (callRoomId.isNotEmpty) {
-          FlutterLocalNotificationsPlugin().cancel(id: callRoomId.hashCode.abs());
           final prefs = await SharedPreferences.getInstance();
           await prefs.setBool('autoAccept_$callRoomId', true);
         }
@@ -278,10 +271,59 @@ void notificationTapBackground(NotificationResponse details) async {
   }
 }
 
+// ─── SINGLE-NOTIFICATION & 15s RINGTONE CONTROLLER ───────────────────────
+
+const int kIncomingCallNotificationId = 777001;
+String? _activeNotifiedCallRoomId;
+Timer? _activeCallRingtoneTimer;
+StreamSubscription<DatabaseEvent>? _activeCallRoomSub;
+
+Future<bool> _claimIncomingCallNotification(String callRoomId) async {
+  if (callRoomId.isEmpty) return false;
+  if (_activeNotifiedCallRoomId == callRoomId) {
+    return false;
+  }
+  final prefs = await SharedPreferences.getInstance();
+  if (prefs.getBool('is_in_incoming_call_$callRoomId') == true) {
+    return false;
+  }
+  final lastId = prefs.getString('last_notified_call_room_id');
+  final lastTs = prefs.getInt('last_notified_call_ts') ?? 0;
+  final now = DateTime.now().millisecondsSinceEpoch;
+  if (lastId == callRoomId && (now - lastTs) < 20000) {
+    return false;
+  }
+
+  _activeNotifiedCallRoomId = callRoomId;
+  await prefs.setString('last_notified_call_room_id', callRoomId);
+  await prefs.setInt('last_notified_call_ts', now);
+  return true;
+}
+
+Future<void> stopIncomingCallNotificationAndRingtone([String? callRoomId]) async {
+  _activeCallRingtoneTimer?.cancel();
+  _activeCallRingtoneTimer = null;
+  await _activeCallRoomSub?.cancel();
+  _activeCallRoomSub = null;
+  if (callRoomId == null || _activeNotifiedCallRoomId == callRoomId) {
+    _activeNotifiedCallRoomId = null;
+  }
+  try {
+    FlutterRingtonePlayer().stop();
+  } catch (_) {}
+  try {
+    await FlutterLocalNotificationsPlugin().cancel(id: kIncomingCallNotificationId);
+    if (callRoomId != null && callRoomId.isNotEmpty) {
+      await FlutterLocalNotificationsPlugin().cancel(id: callRoomId.hashCode.abs());
+    }
+  } catch (_) {}
+  await dismissCallKitScreen();
+}
+
 // ─── CALL NOTIFICATION WITH ACTIONS (WhatsApp Style Accept / Decline) ──────
 
-/// Triggered when the male app is minimized/in-background and receives an
-/// incoming call via RTDB listener (even if FCM token is unavailable).
+/// Shows a single incoming call notification with a 15-second ringtone
+/// for both Male and Female in foreground or background.
 Future<void> showBackgroundIncomingCallNotification({
   required String callRoomId,
   required String callerId,
@@ -290,12 +332,19 @@ Future<void> showBackgroundIncomingCallNotification({
   int callerAvatarIndex = 1,
   bool isVideoCall = false,
   bool isFreeIntroCall = false,
+  bool isMaleReceiver = true,
   String dbUrl = 'https://zegochat-c44b0.asia-southeast1.firebasedatabase.app',
 }) async {
   try {
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool('is_in_incoming_call_$callRoomId') == true) return;
+    final claimed = await _claimIncomingCallNotification(callRoomId);
+    if (!claimed) return;
 
+    // Cancel any previous ringing call notification so only ONE shows at a time
+    _activeCallRingtoneTimer?.cancel();
+    await _activeCallRoomSub?.cancel();
+    FlutterRingtonePlayer().stop();
+
+    final prefs = await SharedPreferences.getInstance();
     await prefs.setString('callerName_$callRoomId', callerName);
     await prefs.setString('callerId_$callRoomId', callerId);
     await prefs.setString('callerAvatar_$callRoomId', callerAvatar ?? '');
@@ -344,21 +393,11 @@ Future<void> showBackgroundIncomingCallNotification({
     await showCallNotificationWithActions(
       data,
       callerName,
-      isMale: true,
+      isMale: isMaleReceiver,
       notificationsEnabled: true,
     );
 
-    // Auto-stop ringtone & cancel notification if caller ends/cancels remotely
-    StreamSubscription<DatabaseEvent>? sub;
-    Timer? failsafe;
-    void cleanup() {
-      FlutterRingtonePlayer().stop();
-      FlutterLocalNotificationsPlugin().cancel(id: callRoomId.hashCode.abs());
-      sub?.cancel();
-      failsafe?.cancel();
-    }
-
-    sub = FirebaseDatabase.instanceFor(
+    _activeCallRoomSub = FirebaseDatabase.instanceFor(
       app: Firebase.app(),
       databaseURL: dbUrl,
     ).ref('calls/$callRoomId/status').onValue.listen((event) {
@@ -369,12 +408,16 @@ Future<void> showBackgroundIncomingCallNotification({
           s == 'missed' ||
           s == 'connected' ||
           s == 'rejected' ||
+          s == 'rejected_offline' ||
           s == 'rejected_blocked') {
-        cleanup();
+        stopIncomingCallNotificationAndRingtone(callRoomId);
       }
     });
 
-    failsafe = Timer(const Duration(seconds: 36), cleanup);
+    // Strictly 15 seconds ringtone & notification timeout
+    _activeCallRingtoneTimer = Timer(const Duration(seconds: 15), () {
+      stopIncomingCallNotificationAndRingtone(callRoomId);
+    });
   } catch (e) {
     debugPrint('[Notification] showBackgroundIncomingCallNotification error: $e');
   }
@@ -388,46 +431,37 @@ Future<void> showCallNotificationWithActions(
 }) async {
   try {
     final plugin = FlutterLocalNotificationsPlugin();
-    const androidSettings = AndroidInitializationSettings('@drawable/ic_notification');
-    const iosSettings = DarwinInitializationSettings();
-    await plugin.initialize(
-      settings: const InitializationSettings(android: androidSettings, iOS: iosSettings),
-      onDidReceiveNotificationResponse: (details) {
-        if (details.payload != null) {
-          try {
-            final d = jsonDecode(details.payload!) as Map<String, dynamic>;
-            final callRoomId = d['callRoomId'] as String? ?? '';
-            final dbUrl = d['dbUrl'] as String?;
-            if (details.actionId == 'action_accept') {
-              FlutterRingtonePlayer().stop();
-              dismissCallKitScreen();
-              if (callRoomId.isNotEmpty) {
-                plugin.cancel(id: callRoomId.hashCode.abs());
-                NotificationService.instance._navigateToActiveCall(callRoomId, autoAccept: true);
+    if (NotificationService.navigatorKey == null) {
+      const androidSettings = AndroidInitializationSettings('@drawable/ic_notification');
+      const iosSettings = DarwinInitializationSettings();
+      await plugin.initialize(
+        settings: const InitializationSettings(android: androidSettings, iOS: iosSettings),
+        onDidReceiveNotificationResponse: (details) async {
+          if (details.payload != null) {
+            try {
+              final d = jsonDecode(details.payload!) as Map<String, dynamic>;
+              final callRoomId = d['callRoomId'] as String? ?? '';
+              final dbUrl = d['dbUrl'] as String?;
+              if (details.actionId == 'action_accept') {
+                await stopIncomingCallNotificationAndRingtone(callRoomId);
+                if (callRoomId.isNotEmpty) {
+                  NotificationService.instance._navigateToActiveCall(callRoomId, autoAccept: true);
+                }
+              } else if (details.actionId == 'action_decline') {
+                await stopIncomingCallNotificationAndRingtone(callRoomId);
+                if (callRoomId.isNotEmpty) {
+                  CallService(databaseURL: dbUrl).endCall(callRoomId);
+                }
+              } else {
+                NotificationService.instance._routeFromNotification(d);
               }
-            } else if (details.actionId == 'action_decline') {
-              FlutterRingtonePlayer().stop();
-              dismissCallKitScreen();
-              if (callRoomId.isNotEmpty) {
-                plugin.cancel(id: callRoomId.hashCode.abs());
-                CallService(databaseURL: dbUrl).endCall(callRoomId);
-              }
-            } else {
-              // Tapped notification body
-              FlutterRingtonePlayer().stop();
-              dismissCallKitScreen();
-              if (callRoomId.isNotEmpty) {
-                plugin.cancel(id: callRoomId.hashCode.abs());
-                NotificationService.instance._navigateToActiveCall(callRoomId, autoAccept: false);
-              }
-            }
-          } catch (_) {}
-        }
-      },
-      onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
-    );
+            } catch (_) {}
+          }
+        },
+        onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
+      );
+    }
 
-    final callRoomId = data['callRoomId'] ?? '';
     final isFreeIntro = data['isFreeIntroCall'] == 'true' || data['isFreeIntroCall'] == true;
     final isVideoCall = data['isVideoCall'] == 'true' ||
         data['isVideoCall'] == true ||
@@ -463,10 +497,12 @@ Future<void> showCallNotificationWithActions(
       importance: Importance.max,
       priority: Priority.high,
       category: AndroidNotificationCategory.call,
-      fullScreenIntent: !isFreeIntro && !isMale,
+      fullScreenIntent: false,
       ongoing: true,
       autoCancel: false,
-      largeIcon: largeIcon,
+      onlyAlertOnce: true,
+      timeoutAfter: 15000,
+      largeIcon: isMale ? largeIcon : null,
       color: const Color(0xFF10B981),
       actions: <AndroidNotificationAction>[
         AndroidNotificationAction(
@@ -494,9 +530,8 @@ Future<void> showCallNotificationWithActions(
       ),
     );
 
-    final notifId = callRoomId.hashCode.abs();
     await plugin.show(
-      id: notifId,
+      id: kIncomingCallNotificationId,
       title: callerName,
       body: isFreeIntro
           ? 'Incoming Voice Call • 1 Min Free Intro'
@@ -514,7 +549,6 @@ Future<void> showCallNotificationWithActions(
 
 Future<void> _showCallkitIncoming(Map<String, dynamic> data) async {
   debugPrint('[CallKit] _showCallkitIncoming triggered with data: $data');
-  final uuid         = data['callRoomId']  ?? 'uuid-${DateTime.now().millisecondsSinceEpoch}';
   String callerName   = data['callerName']  ?? 'Unknown Caller';
   final callRoomId   = data['callRoomId']  ?? '';
   final callerId     = data['callerId']    ?? '';
@@ -670,93 +704,20 @@ Future<void> _showCallkitIncoming(Map<String, dynamic> data) async {
   await prefs.setString('dbUrl_$callRoomId', dbUrl);
   await prefs.setBool('isFreeIntroCall_$callRoomId', isFreeIntro);
 
-  // 1. Check if this call is already actively being displayed via full-screen IncomingCallScreen
-  // If so, exit IMMEDIATELY to prevent playing a 2nd duplicate ringtone or showing duplicate UI!
-  final isAlreadyHandled = prefs.getBool('is_in_incoming_call_$callRoomId') ?? false;
-  if (isAlreadyHandled) {
-    debugPrint('[CallKit] Call $callRoomId is already active in IncomingCallScreen, skipping CallKit display and duplicate ringtone.');
+  // Deduplicate: ensure only ONE notification & ringtone per callRoomId
+  final claimed = await _claimIncomingCallNotification(callRoomId);
+  if (!claimed) {
+    debugPrint('[CallKit] Duplicate/already-active call $callRoomId ignored.');
     return;
   }
 
-  // Pre-fetch caller's balance from RTDB in background without blocking CallKit display!
-  if (callerId.isNotEmpty) {
-    Future(() async {
-      try {
-        final coinSnap = await FirebaseDatabase.instanceFor(
-          app: Firebase.app(),
-          databaseURL: 'https://zegochat-c44b0-4cbfb.asia-southeast1.firebasedatabase.app',
-        ).ref('users/$callerId/coinBalance').get();
-        if (coinSnap.exists && coinSnap.value != null) {
-          final coins = (coinSnap.value as num).toInt();
-          await prefs.setInt('callerCoins_$callRoomId', coins);
-          debugPrint('[CallKit] Cached caller coins: $coins for $callRoomId');
-        }
-      } catch (e) {
-        debugPrint('[CallKit] Error caching caller coins: $e');
-      }
-
-      try {
-        final roomSnap = await FirebaseDatabase.instanceFor(
-          app: Firebase.app(),
-          databaseURL: dbUrl,
-        ).ref('calls/$callRoomId/callerCoins').get();
-        if (roomSnap.exists && roomSnap.value != null) {
-          final coins = (roomSnap.value as num).toInt();
-          await prefs.setInt('callerCoins_$callRoomId', coins);
-          debugPrint('[CallKit] Cached caller coins from room: $coins for $callRoomId');
-        }
-      } catch (_) {}
-    });
-  }
-
-  final params = CallKitParams(
-    id: uuid,
-    nameCaller: callerName,
-    appName: 'SajniRe',
-    handle: isFreeIntro ? '1 Min Intro Call' : 'calling ....',
-    type: 0,          
-    duration: 35000,  // auto-dismiss after 35s
-    extra: <String, dynamic>{
-      'callRoomId': callRoomId,
-      'callerName': callerName,
-      'dbUrl': dbUrl,
-      'isFreeIntroCall': isFreeIntro,
-    },
-    headers: <String, dynamic>{'platform': 'android'},
-    android: const AndroidParams(
-      isCustomNotification: true,
-      isShowLogo: false,
-      isShowCallID: true,
-      ringtonePath: '', // Handled manually
-      backgroundColor: '#0A0A0A',
-      actionColor: '#10B981',
-      textColor: '#ffffff',
-      isShowFullLockedScreen: true,
-      isImportant: true,
-      isFullScreen: true,
-    ),
-    ios: const IOSParams(
-      iconName: 'CallKitLogo',
-      handleType: '',
-      supportsVideo: false,
-      maximumCallGroups: 2,
-      maximumCallsPerCallGroup: 1,
-      supportsDTMF: true,
-      supportsHolding: true,
-      supportsGrouping: false,
-      supportsUngrouping: false,
-      ringtonePath: 'system_ringtone_default',
-      audioSessionMode: 'default',
-      audioSessionActive: true,
-      audioSessionPreferredSampleRate: 44100.0,
-      audioSessionPreferredIOBufferDuration: 0.005,
-    ),
-  );
+  _activeCallRingtoneTimer?.cancel();
+  await _activeCallRoomSub?.cancel();
+  FlutterRingtonePlayer().stop();
 
   final userRole = prefs.getString('userRole') ?? '';
   final isMale = userRole == 'male' || isFreeIntro;
 
-  // Check if system notifications are enabled on this device
   bool notificationsEnabled = true;
   try {
     final localNotif = FlutterLocalNotificationsPlugin();
@@ -775,117 +736,32 @@ Future<void> _showCallkitIncoming(Map<String, dynamic> data) async {
   }
   debugPrint('[CallKit] isMale: $isMale, notificationsEnabled: $notificationsEnabled');
 
-  if (isFreeIntro) {
-    // For free intro calls in background / killed state: show ONLY notification with Receive and Decline options
-    debugPrint('[CallKit] Free intro call in bg/killed state: showing ONLY notification with Receive/Decline buttons via CallKit heads-up banner');
-    final introParams = CallKitParams(
-      id: uuid,
-      nameCaller: callerName,
-      appName: 'SajniRe',
-      handle: '1 Min Free Intro Call',
-      type: 0,
-      duration: 15000, // Strictly 15s timeout
-      extra: <String, dynamic>{
-        'callRoomId': callRoomId,
-        'callerName': callerName,
-        'callerId': callerId,
-        'dbUrl': dbUrl,
-        'isFreeIntroCall': true,
-        'maxDurationSeconds': 60,
-      },
-      headers: <String, dynamic>{'platform': 'android'},
-      android: const AndroidParams(
-        isCustomNotification: true,
-        isShowLogo: false,
-        isShowCallID: true,
-        ringtonePath: 'system_ringtone_default',
-        backgroundColor: '#0A0A0A',
-        actionColor: '#10B981',
-        textColor: '#ffffff',
-        isShowFullLockedScreen: false,
-        isImportant: true,
-        isFullScreen: false, // NOT FULL SCREEN: Shows heads-up notification banner with Receive & Decline
-        textAccept: 'Receive',
-        textDecline: 'Decline',
-      ),
-      ios: const IOSParams(
-        iconName: 'CallKitLogo',
-        handleType: '',
-        supportsVideo: false,
-        maximumCallGroups: 1,
-        maximumCallsPerCallGroup: 1,
-        supportsDTMF: false,
-        supportsHolding: false,
-        supportsGrouping: false,
-        supportsUngrouping: false,
-        ringtonePath: 'system_ringtone_default',
-      ),
-    );
-    await FlutterCallkitIncoming.showCallkitIncoming(introParams);
-  } else if (isMale) {
-    // Male incoming audio/video call: play ringtone & show notification with girl's photo;
-    // tapping notification opens ActiveCallPage with full-screen girl photo + Green/Red buttons.
-    debugPrint('[CallKit] Male incoming call: playing ringtone & showing notification');
-    FlutterRingtonePlayer().play(
-      android: AndroidSounds.ringtone,
-      ios: IosSounds.glass,
-      looping: true,
-      volume: 1.0,
-      asAlarm: true,
-    );
-    await showCallNotificationWithActions(
-      enrichedData,
-      callerName,
-      isMale: isMale,
-      notificationsEnabled: notificationsEnabled,
-    );
-  } else {
-    // Regular paid calls for Female experts (completely untouched):
-    debugPrint('[CallKit] Showing full-screen CallKit display and playing ringtone');
-    FlutterRingtonePlayer().play(
-      android: AndroidSounds.ringtone,
-      ios: IosSounds.glass,
-      looping: true,
-      volume: 1.0,
-      asAlarm: true,
-    );
-    await FlutterCallkitIncoming.showCallkitIncoming(params);
-    await showCallNotificationWithActions(
-      enrichedData,
-      callerName,
-      isMale: isMale,
-      notificationsEnabled: notificationsEnabled,
-    );
-  }
+  // Show ONLY ONE notification with 15-second ringtone (both Male & Female, foreground & background).
+  FlutterRingtonePlayer().play(
+    android: AndroidSounds.ringtone,
+    ios: IosSounds.glass,
+    looping: true,
+    volume: 1.0,
+    asAlarm: true,
+  );
+  await showCallNotificationWithActions(
+    enrichedData,
+    callerName,
+    isMale: isMale,
+    notificationsEnabled: notificationsEnabled,
+  );
 
-  // Keep background isolate alive until call ends or times out
+  // Keep background isolate alive until call ends or 15s timeout
   final completer = Completer<void>();
 
-  late StreamSubscription<CallEvent?> callkitEventSub;
-  callkitEventSub = FlutterCallkitIncoming.onEvent.listen((event) {
-    if (event is CallEventActionCallAccept ||
-        event is CallEventActionCallDecline ||
-        event is CallEventActionCallTimeout ||
-        event is CallEventActionCallEnded) {
-      FlutterRingtonePlayer().stop();
-      FlutterLocalNotificationsPlugin().cancel(id: callRoomId.hashCode.abs());
-      if (!completer.isCompleted) completer.complete();
-    }
-  });
-
-  // Listen for remote call termination using the active database instance!
   StreamSubscription? rtdbSub;
   if (callRoomId.isNotEmpty) {
     rtdbSub = FirebaseDatabase.instanceFor(
       app: Firebase.app(),
       databaseURL: dbUrl,
     ).ref('calls/$callRoomId').onValue.listen((event) {
-      // 1. If caller hangs up before answering, the node is deleted (value == null). Stop ringtone & dismiss CallKit immediately!
       if (!event.snapshot.exists || event.snapshot.value == null) {
-        debugPrint('[CallKit] Remote call room was removed by caller. Stopping ringtone & dismissing CallKit immediately.');
-        FlutterRingtonePlayer().stop();
-        FlutterLocalNotificationsPlugin().cancel(id: callRoomId.hashCode.abs());
-        dismissCallKitScreen();
+        stopIncomingCallNotificationAndRingtone(callRoomId);
         if (!completer.isCompleted) completer.complete();
         return;
       }
@@ -893,28 +769,28 @@ Future<void> _showCallkitIncoming(Map<String, dynamic> data) async {
       if (val is Map) {
         final data = Map<String, dynamic>.from(val);
         final status = data['status']?.toString();
-        if (status == 'ended' || status == 'cancelled' || status == 'missed' || status == 'rejected_blocked' || status == 'rejected_already_used') {
-          debugPrint('[CallKit] Remote call ended with status: $status. Stopping ringtone & dismissing CallKit immediately.');
-          FlutterRingtonePlayer().stop();
-          FlutterLocalNotificationsPlugin().cancel(id: callRoomId.hashCode.abs());
-          dismissCallKitScreen();
+        if (status == 'ended' ||
+            status == 'cancelled' ||
+            status == 'missed' ||
+            status == 'connected' ||
+            status == 'rejected' ||
+            status == 'rejected_offline' ||
+            status == 'rejected_blocked' ||
+            status == 'rejected_already_used') {
+          stopIncomingCallNotificationAndRingtone(callRoomId);
           if (!completer.isCompleted) completer.complete();
         }
       }
     });
   }
 
-  // Failsafe timer: 16 seconds for free intro, 36 seconds for paid call
-  final failsafeSeconds = isFreeIntro ? 16 : 36;
-  Timer(Duration(seconds: failsafeSeconds), () {
-    FlutterRingtonePlayer().stop();
-    dismissCallKitScreen();
+  // Strictly 15 seconds ringtone & notification timeout
+  _activeCallRingtoneTimer = Timer(const Duration(seconds: 15), () {
+    stopIncomingCallNotificationAndRingtone(callRoomId);
     if (!completer.isCompleted) completer.complete();
   });
 
   await completer.future;
-  
-  callkitEventSub.cancel();
   rtdbSub?.cancel();
 }
 
@@ -985,7 +861,7 @@ class NotificationService {
         android: AndroidInitializationSettings('@drawable/ic_notification'),
         iOS: DarwinInitializationSettings(),
       ),
-      onDidReceiveNotificationResponse: (details) {
+      onDidReceiveNotificationResponse: (details) async {
         if (details.payload != null) {
           try {
             final data = jsonDecode(details.payload!) as Map<String, dynamic>;
@@ -993,17 +869,13 @@ class NotificationService {
             final dbUrl = data['dbUrl'] as String?;
 
             if (details.actionId == 'action_accept') {
-              FlutterRingtonePlayer().stop();
-              FlutterCallkitIncoming.endAllCalls();
+              await stopIncomingCallNotificationAndRingtone(callRoomId);
               if (callRoomId.isNotEmpty) {
-                _localNotifications.cancel(id: callRoomId.hashCode.abs());
                 _navigateToActiveCall(callRoomId, autoAccept: true);
               }
             } else if (details.actionId == 'action_decline') {
-              FlutterRingtonePlayer().stop();
-              FlutterCallkitIncoming.endAllCalls();
+              await stopIncomingCallNotificationAndRingtone(callRoomId);
               if (callRoomId.isNotEmpty) {
-                _localNotifications.cancel(id: callRoomId.hashCode.abs());
                 CallService(databaseURL: dbUrl).endCall(callRoomId);
               }
             } else {
@@ -1115,13 +987,7 @@ class NotificationService {
     // We trust the backend and just process the notification.
 
     if (type == 'call') {
-      final isFreeIntro = data['isFreeIntroCall'] == 'true' || data['isFreeIntroCall'] == true;
-      if (isFreeIntro) {
-        // For free intro calls: In app foreground, in-app incoming call screen handles it directly via RTDB listener - don't show notification
-        debugPrint('[FCM] Foreground free intro call received. In app foreground dont show notification.');
-        return;
-      }
-      debugPrint('[FCM] Foreground call received, displaying Native CallKit screen directly.');
+      debugPrint('[FCM] Foreground call received, showing single call notification.');
       await _showCallkitIncoming(data);
     } else if (type == 'message') {
       // User requested not to show heads-up notifications when the app is in the foreground.
@@ -1141,9 +1007,7 @@ class NotificationService {
     if (data['type'] == 'call') {
       final callRoomId = data['callRoomId'] as String? ?? '';
       if (callRoomId.isNotEmpty) {
-        FlutterRingtonePlayer().stop();
-        dismissCallKitScreen();
-        _localNotifications.cancel(id: callRoomId.hashCode.abs());
+        await stopIncomingCallNotificationAndRingtone(callRoomId);
         _navigateToActiveCall(callRoomId, autoAccept: false);
       }
       return;

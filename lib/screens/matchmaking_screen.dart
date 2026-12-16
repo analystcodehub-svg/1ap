@@ -15,11 +15,13 @@ import 'active_call_page.dart';
 class MatchmakingScreen extends StatefulWidget {
   final FemaleExpert? requestedExpert;
   final bool isRandomMode;
+  final bool isVideoCall;
 
   const MatchmakingScreen({
     super.key,
     this.requestedExpert,
     this.isRandomMode = false,
+    this.isVideoCall = false,
   });
 
   @override
@@ -218,6 +220,7 @@ class _MatchmakingScreenState extends State<MatchmakingScreen> with SingleTicker
         callerId: callerUid,
         callerCoins: maleCoins,
         pricePerMin: 4.0,
+        isVideoCall: widget.isVideoCall,
         extraRoomData: {
           'callerName': maleNick.isNotEmpty ? maleNick : 'User',
           'callerAvatarIndex': maleAvatarIdx,
@@ -290,6 +293,7 @@ class _MatchmakingScreenState extends State<MatchmakingScreen> with SingleTicker
                 avatarIndex: _matchedExpertAvatarIndex,
                 pricePerMin: pricePerMin,
                 isCaller: true,
+                isVideoCall: widget.isVideoCall,
                 callerCoinBalance: callerCoins,
                 preStartedCallService: _callService,
                 // No maxDurationSeconds — call runs until male balance is exhausted

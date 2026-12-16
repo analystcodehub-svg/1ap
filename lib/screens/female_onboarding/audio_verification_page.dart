@@ -125,6 +125,10 @@ class _AudioVerificationPageState extends State<AudioVerificationPage> with Sing
           'mobileNumber': appState.mobileNumber,
           'age': 2026 - appState.birthYear,
           'avatarIndex': appState.avatarIndex,
+          if (appState.avatarUrl != null && appState.avatarUrl!.isNotEmpty) ...{
+            'avatarUrl': appState.avatarUrl,
+            'profileImageUrl': appState.avatarUrl,
+          },
           'pricePerMin': 4, // System default
           'languages': appState.primaryLanguage,
           'rating': 4.8,
