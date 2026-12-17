@@ -529,16 +529,19 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
     );
   }
 
-  void _triggerCall(FemaleExpert expert) async {
+  void _triggerCall(FemaleExpert expert, {bool isVideoCall = false}) async {
     try {
       final rtdb = FirebaseDatabase.instanceFor(
         app: FirebaseDatabase.instance.app,
         databaseURL: 'https://zegochat-c44b0.asia-southeast1.firebasedatabase.app',
       );
-      final event = await rtdb.ref('status/${expert.id}/isOnline').once();
+      final statusSnap = await rtdb.ref('status/${expert.id}').once();
       bool isOnline = false;
-      if (event.snapshot.value != null) {
-        isOnline = event.snapshot.value == true;
+      if (statusSnap.snapshot.value is Map) {
+        final sMap = Map<String, dynamic>.from(statusSnap.snapshot.value as Map);
+        isOnline = isVideoCall
+            ? (sMap['isVideoOnline'] == true || sMap['isOnline'] == true)
+            : (sMap['isOnline'] == true);
       }
       
       if (!isOnline) {
@@ -599,6 +602,7 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
         builder: (context) => MatchmakingScreen(
           requestedExpert: expert,
           isRandomMode: false,
+          isVideoCall: isVideoCall,
         ),
       ),
     );
@@ -1164,7 +1168,7 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
       );
   }
 
-  void _triggerCallByExpertId(String expertId) async {
+  void _triggerCallByExpertId(String expertId, {bool isVideoCall = false}) async {
     try {
       final data = await UserDatabaseService.instance.getExpert(expertId);
       if (data != null) {
@@ -1194,7 +1198,7 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
           avatarIndex: (data['avatarIndex'] as num?)?.toInt() ?? 1,
           age: (data['age'] as num?)?.toInt() ?? 22,
         );
-        _triggerCall(expert);
+        _triggerCall(expert, isVideoCall: isVideoCall);
       } else {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Expert not found')));
@@ -1423,29 +1427,85 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
                                   ),
                                 ),
 
-                                // Purple Re-dial Call Button
-                                GestureDetector(
-                                  onTap: () => _triggerCallByExpertId(expertId),
-                                  child: Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: brandPrimary,
-                                      shape: BoxShape.circle,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: brandPrimary.withValues(alpha: 0.25),
-                                          blurRadius: 8,
-                                          offset: const Offset(0, 4),
-                                        ),
+                                // Audio & Video Call Buttons (based on female's live toggles)
+                                StreamBuilder<DatabaseEvent>(
+                                  stream: UserDatabaseService.instance.expertsRef.child(expertId).onValue,
+                                  builder: (context, expSnap) {
+                                    final raw = expSnap.data?.snapshot.value;
+                                    final Map<String, dynamic>? expData = raw is Map
+                                        ? Map<String, dynamic>.from(raw)
+                                        : null;
+                                    final bool isAudioOn = expData == null
+                                        ? true
+                                        : (expData['isAudioOnline'] ?? expData['isOnline'] ?? true) == true;
+                                    final bool isVideoOn =
+                                        expData != null && expData['isVideoOnline'] == true;
+
+                                    if (!isAudioOn && !isVideoOn) {
+                                      return const SizedBox.shrink();
+                                    }
+
+                                    return Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (isAudioOn)
+                                          GestureDetector(
+                                            onTap: () => _triggerCallByExpertId(
+                                              expertId,
+                                              isVideoCall: false,
+                                            ),
+                                            child: Container(
+                                              width: 40,
+                                              height: 40,
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF16A34A),
+                                                shape: BoxShape.circle,
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: const Color(0xFF16A34A).withValues(alpha: 0.25),
+                                                    blurRadius: 8,
+                                                    offset: const Offset(0, 3),
+                                                  ),
+                                                ],
+                                              ),
+                                              child: const Icon(
+                                                Icons.call_rounded,
+                                                color: Colors.white,
+                                                size: 19,
+                                              ),
+                                            ),
+                                          ),
+                                        if (isAudioOn && isVideoOn) const SizedBox(width: 8),
+                                        if (isVideoOn)
+                                          GestureDetector(
+                                            onTap: () => _triggerCallByExpertId(
+                                              expertId,
+                                              isVideoCall: true,
+                                            ),
+                                            child: Container(
+                                              width: 40,
+                                              height: 40,
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF7C3AED),
+                                                shape: BoxShape.circle,
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                                    blurRadius: 8,
+                                                    offset: const Offset(0, 3),
+                                                  ),
+                                                ],
+                                              ),
+                                              child: const Icon(
+                                                Icons.videocam_rounded,
+                                                color: Colors.white,
+                                                size: 20,
+                                              ),
+                                            ),
+                                          ),
                                       ],
-                                    ),
-                                    child: const Icon(
-                                      Icons.phone_in_talk_rounded,
-                                      color: Colors.white,
-                                      size: 20,
-                                    ),
-                                  ),
+                                    );
+                                  },
                                 ),
                               ],
                             ),

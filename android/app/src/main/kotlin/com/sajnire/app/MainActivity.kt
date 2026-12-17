@@ -174,6 +174,23 @@ class MainActivity : FlutterActivity() {
             if (call.method == "getInitialCallId") {
                 result.success(initialCallRoomId)
                 initialCallRoomId = null
+            } else if (call.method == "getAndroidId") {
+                val androidId = android.provider.Settings.Secure.getString(
+                    contentResolver,
+                    android.provider.Settings.Secure.ANDROID_ID
+                )
+                result.success(androidId ?: "")
+            } else if (call.method == "openPlaySubscriptions") {
+                try {
+                    val uri = android.net.Uri.parse("https://play.google.com/store/account/subscriptions")
+                    val subIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(subIntent)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
             } else if (call.method == "requestPhoneHint") {
                 // Return immediately if there is already a pending request
                 if (pendingResult != null) {

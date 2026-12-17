@@ -10,8 +10,10 @@ import '../providers/app_state.dart';
 import '../services/block_service.dart';
 import '../services/general_feed_service.dart';
 import '../services/user_database_service.dart';
+import '../services/device_persistence_service.dart';
 import 'auth_wrapper.dart';
 import 'male_dashboard_screen.dart';
+import 'trial_offer_screen.dart';
 import 'phone_number_login_screen.dart';
 import 'terms_condition_screen.dart';
 import 'privacy_policy_screen.dart';
@@ -80,7 +82,26 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen>
       appState.setSelectedGender('Male');
       appState.setNickname(nickname);
 
+      bool hasActiveSubscription = false;
+
       if (uid.isNotEmpty) {
+        final persisted = await DevicePersistenceService.instance.restoreOrRegisterQuickLogin(
+          uid: uid,
+          defaultNickname: nickname,
+          primaryLanguage: appState.primaryLanguage,
+          avatarIndex: appState.avatarIndex,
+        );
+        final restoredCoins = (persisted['coinBalance'] as num?)?.toInt() ?? 0;
+        final restoredFreeMsgs = (persisted['freeMessagesUsed'] as num?)?.toInt() ?? 0;
+        final restoredName = (persisted['nickname'] ?? '').toString().trim();
+        hasActiveSubscription = persisted['subscriptionActive'] == true;
+
+        if (mounted) {
+          if (restoredName.isNotEmpty) appState.setNickname(restoredName);
+          if (restoredCoins > 0) appState.setCoinBalance(restoredCoins);
+          if (restoredFreeMsgs > 0) appState.setFreeMessagesUsed(restoredFreeMsgs);
+        }
+
         // Persist male caller profile & presence in background so navigation is instant
         () async {
           try {
@@ -89,24 +110,33 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen>
               await UserDatabaseService.instance.setUser(uid, {
                 'uid': uid,
                 'mobileNumber': '',
-                'nickname': nickname,
+                'nickname': restoredName.isNotEmpty ? restoredName : nickname,
                 'gender': 'male',
                 'primaryLanguage': appState.primaryLanguage,
                 'avatarIndex': appState.avatarIndex,
-                'coinBalance': appState.coinBalance,
-                'freeMessagesUsed': 0,
+                'coinBalance': restoredCoins > 0 ? restoredCoins : appState.coinBalance,
+                'freeMessagesUsed': restoredFreeMsgs,
+                'subscriptionActive': hasActiveSubscription,
                 'isQuickLogin': true,
               });
               GeneralFeedService.instance.registerMaleIfEligible(
                 uid: uid,
-                nickname: nickname,
+                nickname: restoredName.isNotEmpty ? restoredName : nickname,
                 avatarIndex: appState.avatarIndex,
                 language: appState.primaryLanguage,
               );
             } else {
               final existingName = (existingUser['nickname'] ?? '').toString();
+              final existingCoins = (existingUser['coinBalance'] as num?)?.toInt() ?? 0;
               if (existingName.isNotEmpty && mounted) {
                 appState.setNickname(existingName);
+              }
+              if (existingCoins > restoredCoins && mounted) {
+                appState.setCoinBalance(existingCoins);
+                DevicePersistenceService.instance.syncDeviceAccount(
+                  uid: uid,
+                  coinBalance: existingCoins,
+                );
               }
             }
             BlockService.instance.syncBlockedUsers(uid);
@@ -125,7 +155,11 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen>
       if (mounted) {
         Navigator.pushAndRemoveUntil(
           context,
-          MaterialPageRoute(builder: (context) => const MaleCallerDashboard()),
+          MaterialPageRoute(
+            builder: (context) => hasActiveSubscription
+                ? const MaleCallerDashboard()
+                : const TrialOfferScreen(navigateToDashboardOnClose: true),
+          ),
           (route) => false,
         );
       }

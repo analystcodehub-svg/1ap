@@ -7,6 +7,7 @@ import '../providers/app_state.dart';
 import 'phone_auth_screen.dart';
 import 'main_navigation.dart';
 import 'gender_selection_screen.dart';
+import 'trial_offer_screen.dart';
 import '../theme/app_theme.dart';
 import 'male_dashboard_screen.dart';
 import '../services/block_service.dart';
@@ -119,7 +120,10 @@ class _AuthWrapperState extends State<AuthWrapper> {
               BlockService.instance.syncBlockedUsers(user.uid);
               
               setState(() {
-                _homeWidget = const GenderSelectionScreen();
+                _homeWidget = const TrialOfferScreen(
+                  navigateToDashboardOnClose: true,
+                  nextScreen: GenderSelectionScreen(),
+                );
                 _isLoading = false;
               });
             }

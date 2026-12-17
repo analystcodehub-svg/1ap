@@ -491,49 +491,53 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
       body: Stack(
         fit: StackFit.expand,
         children: [
-          FutureBuilder<Map<String, dynamic>>(
-            future: _profileFuture,
-            initialData: {
-              'avatarIndex': widget.otherUserAvatarIndex,
-              'avatarUrl': widget.otherUserAvatarUrl,
-            },
-            builder: (context, snapshot) {
-              int avatarIndex = widget.otherUserAvatarIndex;
-              String? avatarUrl = widget.otherUserAvatarUrl;
-              if (snapshot.hasData) {
-                final data = snapshot.data!;
-                avatarIndex = (data['avatarIndex'] as num?)?.toInt() ?? avatarIndex;
-                avatarUrl = (data['avatarUrl'] as String?) ?? avatarUrl;
-              }
-              final int safeIndex =
-                  (avatarIndex >= 1 && avatarIndex <= 6) ? avatarIndex : 1;
-              final String fallbackAsset = 'assets/avatars/female_$safeIndex.png';
-              final bool hasNetwork = avatarUrl != null && avatarUrl.trim().isNotEmpty;
+          if (isFemale)
+            const ColoredBox(color: Colors.white)
+          else ...[
+            FutureBuilder<Map<String, dynamic>>(
+              future: _profileFuture,
+              initialData: {
+                'avatarIndex': widget.otherUserAvatarIndex,
+                'avatarUrl': widget.otherUserAvatarUrl,
+              },
+              builder: (context, snapshot) {
+                int avatarIndex = widget.otherUserAvatarIndex;
+                String? avatarUrl = widget.otherUserAvatarUrl;
+                if (snapshot.hasData) {
+                  final data = snapshot.data!;
+                  avatarIndex = (data['avatarIndex'] as num?)?.toInt() ?? avatarIndex;
+                  avatarUrl = (data['avatarUrl'] as String?) ?? avatarUrl;
+                }
+                final int safeIndex =
+                    (avatarIndex >= 1 && avatarIndex <= 6) ? avatarIndex : 1;
+                final String fallbackAsset = 'assets/avatars/female_$safeIndex.png';
+                final bool hasNetwork = avatarUrl != null && avatarUrl.trim().isNotEmpty;
 
-              return ColorFiltered(
-                colorFilter: const ColorFilter.matrix(<double>[
-                  1.08, 0, 0, 0, 12,
-                  0, 1.08, 0, 0, 12,
-                  0, 0, 1.08, 0, 12,
-                  0, 0, 0, 1, 0,
-                ]),
-                child: hasNetwork
-                    ? Image.network(
-                        avatarUrl.trim(),
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) => Image.asset(
+                return ColorFiltered(
+                  colorFilter: const ColorFilter.matrix(<double>[
+                    1.08, 0, 0, 0, 12,
+                    0, 1.08, 0, 0, 12,
+                    0, 0, 1.08, 0, 12,
+                    0, 0, 0, 1, 0,
+                  ]),
+                  child: hasNetwork
+                      ? Image.network(
+                          avatarUrl.trim(),
+                          fit: BoxFit.cover,
+                          errorBuilder: (context, error, stackTrace) => Image.asset(
+                            fallbackAsset,
+                            fit: BoxFit.cover,
+                          ),
+                        )
+                      : Image.asset(
                           fallbackAsset,
                           fit: BoxFit.cover,
                         ),
-                      )
-                    : Image.asset(
-                        fallbackAsset,
-                        fit: BoxFit.cover,
-                      ),
-              );
-            },
-          ),
-          Container(color: Colors.transparent),
+                );
+              },
+            ),
+            Container(color: Colors.transparent),
+          ],
           Column(
         children: [
           if (isFemale)

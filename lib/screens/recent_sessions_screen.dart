@@ -5,6 +5,7 @@ import '../providers/app_state.dart';
 import '../services/local_chat_database.dart';
 import '../services/user_database_service.dart';
 import 'hybrid_chat_screen.dart';
+import 'active_call_page.dart';
 class RecentSessionsScreen extends StatefulWidget {
   const RecentSessionsScreen({super.key});
 
@@ -338,35 +339,108 @@ class _RecentSessionsScreenState extends State<RecentSessionsScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              GestureDetector(
-                onTap: () {
-                  if (otherUserId.trim().isEmpty) return;
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => HybridChatScreen(
-                        myUid: currentUserId,
-                        otherUid: otherUserId,
-                        otherUserName: name,
-                        otherUserAvatarUrl: avatarUrl,
-                        otherUserAvatarIndex: avatarIndex,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    onTap: () {
+                      if (otherUserId.trim().isEmpty) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => ActiveCallPage(
+                            callerId: currentUserId,
+                            receiverId: otherUserId,
+                            nickname: name,
+                            avatarUrl: avatarUrl,
+                            avatarIndex: avatarIndex,
+                            isCaller: true,
+                            isVideoCall: false,
+                            pricePerMin: 4.0,
+                          ),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF16A34A).withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.call_rounded,
+                        color: Color(0xFF16A34A),
+                        size: 16,
                       ),
                     ),
-                  );
-                },
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: AppColors.lightBlueBg,
-                    shape: BoxShape.circle,
                   ),
-                  child: const Icon(
-                    Icons.chat_bubble_rounded,
-                    color: AppColors.primaryBlue,
-                    size: 18,
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () {
+                      if (otherUserId.trim().isEmpty) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => HybridChatScreen(
+                            myUid: currentUserId,
+                            otherUid: otherUserId,
+                            otherUserName: name,
+                            otherUserAvatarUrl: avatarUrl,
+                            otherUserAvatarIndex: avatarIndex,
+                          ),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: AppColors.lightBlueBg,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.chat_bubble_rounded,
+                        color: AppColors.primaryBlue,
+                        size: 16,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () {
+                      if (otherUserId.trim().isEmpty) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => ActiveCallPage(
+                            callerId: currentUserId,
+                            receiverId: otherUserId,
+                            nickname: name,
+                            avatarUrl: avatarUrl,
+                            avatarIndex: avatarIndex,
+                            isCaller: true,
+                            isVideoCall: true,
+                            pricePerMin: 4.0,
+                          ),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF7C3AED).withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.videocam_rounded,
+                        color: Color(0xFF7C3AED),
+                        size: 17,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

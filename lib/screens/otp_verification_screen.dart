@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../providers/app_state.dart';
 import 'gender_selection_screen.dart';
+import 'trial_offer_screen.dart';
 import 'main_navigation.dart';
 import 'male_dashboard_screen.dart';
 import '../services/user_database_service.dart';
@@ -156,10 +157,15 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
               );
             } else {
               if (!mounted) return;
-              // New user, navigate to Gender Selection to build profile
+              // New user, show Trial Offer before Gender Selection
               Navigator.pushReplacement(
                 context,
-                MaterialPageRoute(builder: (context) => const GenderSelectionScreen()),
+                MaterialPageRoute(
+                  builder: (context) => const TrialOfferScreen(
+                    navigateToDashboardOnClose: true,
+                    nextScreen: GenderSelectionScreen(),
+                  ),
+                ),
               );
             }
           }

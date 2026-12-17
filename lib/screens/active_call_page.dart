@@ -1272,7 +1272,8 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
       );
     }
 
-    final bool isMaleReceiver = context.read<AppState>().selectedGender != 'Female';
+    final bool isMaleUser = context.read<AppState>().selectedGender != 'Female';
+    final bool showFemaleFullBackground = isMaleUser && !_isVideoCall;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: callOverlayStyle,
@@ -1282,7 +1283,7 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
         return false;
       },
       child: Scaffold(
-      backgroundColor: !widget.isCaller && !isMaleReceiver
+      backgroundColor: !widget.isCaller && !isMaleUser
           ? Colors.black
           : const Color(0xFF1C1C1E),
       body: Stack(
@@ -1305,7 +1306,7 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
               mirror: true,
               objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
             )
-          else if (!widget.isCaller && isMaleReceiver) ...[
+          else if (showFemaleFullBackground) ...[
             Builder(
               builder: (context) {
                 final int safeIndex =
@@ -1395,6 +1396,8 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
                         );
                         _triggerHangup();
                       }
+                    } else if (value == 'end_call') {
+                      _triggerHangup();
                     }
                   },
                   itemBuilder: (context) => [
@@ -1418,16 +1421,27 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
                         ],
                       ),
                     ),
+                    const PopupMenuItem(
+                      value: 'end_call',
+                      child: Row(
+                        children: [
+                          Icon(Icons.call_end_rounded, color: Colors.red, size: 20),
+                          SizedBox(width: 8),
+                          Text('End Call', style: TextStyle(color: Colors.red)),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
               
-              // Call header containing Profile details
-              Column(
+              // Call header containing Profile details (hidden during connected video call)
+              if (!(_isVideoCall && _isConnected))
+                Column(
                 children: [
                   const SizedBox(height: 10),
                   
-                  if (widget.isCaller) ...[
+                  if (widget.isCaller && !isMaleUser) ...[
                     // ── Male & Female Image Avatars ──────────────────────────────
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -1799,7 +1813,7 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
               _isConnected &&
               _localRenderer?.srcObject != null)
             Positioned(
-              top: MediaQuery.of(context).padding.top + 56,
+              top: MediaQuery.of(context).padding.top + 68,
               right: 16,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(14),

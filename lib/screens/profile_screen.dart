@@ -14,6 +14,8 @@ import 'privacy_policy_screen.dart';
 import 'referral_screen.dart';
 
 import 'wallet_recharge_screen.dart';
+import 'trial_offer_screen.dart';
+import '../services/device_persistence_service.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -90,6 +92,55 @@ class ProfileScreen extends StatelessWidget {
                       ] else ...[
                         _buildWalletShortcut(context, appState.coinBalance),
                         const SizedBox(height: 12),
+                        _buildSettingsTile(
+                          icon: Icons.workspace_premium_rounded,
+                          iconColor: const Color(0xFF9333EA),
+                          iconBgColor: const Color(0xFFF3E8FF),
+                          title: 'Trial & AutoPay',
+                          onTap: () {
+                            showModalBottomSheet(
+                              context: context,
+                              shape: const RoundedRectangleBorder(
+                                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                              ),
+                              builder: (ctx) => SafeArea(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      ListTile(
+                                        leading: const Icon(Icons.auto_awesome, color: Color(0xFF9333EA)),
+                                        title: const Text('Start ₹1 Trial Plan'),
+                                        subtitle: const Text('₹899/quarter via Google Play'),
+                                        onTap: () {
+                                          Navigator.pop(ctx);
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => const TrialOfferScreen(
+                                                navigateToDashboardOnClose: false,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                      ListTile(
+                                        leading: const Icon(Icons.cancel_outlined, color: Colors.red),
+                                        title: const Text('Manage / Cancel AutoPay'),
+                                        subtitle: const Text('Open Google Play Subscriptions'),
+                                        onTap: () {
+                                          Navigator.pop(ctx);
+                                          DevicePersistenceService.instance.openPlaySubscriptions();
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ],
                       
 

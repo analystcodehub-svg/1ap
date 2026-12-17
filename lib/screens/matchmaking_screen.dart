@@ -333,37 +333,118 @@ class _MatchmakingScreenState extends State<MatchmakingScreen> with SingleTicker
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Color(0xFF0F172A), // Dark slate
-              Color(0xFF1E1B4B), // Deep indigo
-              Color(0xFF0F172A), // Dark slate
-            ],
-            stops: [0.0, 0.5, 1.0],
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-          children: [
-            const Spacer(),
-            
-            // Dynamic UI: Radar when searching, Avatars when ringing
-            ValueListenableBuilder<String?>(
-              valueListenable: _matchedExpertUidNotifier,
-              builder: (context, matchedUid, child) {
-                if (matchedUid == null) {
-                  return _buildSearchingRadar();
-                } else {
-                  return _buildRingingAvatars(matchedUid);
-                }
-              },
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFF0F172A), // Dark slate
+                  Color(0xFF1E1B4B), // Deep indigo
+                  Color(0xFF0F172A), // Dark slate
+                ],
+                stops: [0.0, 0.5, 1.0],
+              ),
             ),
-            
-            const Spacer(),
+          ),
+          ValueListenableBuilder<String?>(
+            valueListenable: _matchedExpertUidNotifier,
+            builder: (context, matchedUid, _) {
+              final String? avatarUrl = _matchedExpertAvatarUrl ?? widget.requestedExpert?.avatarUrl;
+              final int rawIdx = matchedUid != null
+                  ? _matchedExpertAvatarIndex
+                  : (widget.requestedExpert?.avatarIndex ?? 1);
+              final int safeIndex = (rawIdx >= 1 && rawIdx <= 6) ? rawIdx : 1;
+              if (matchedUid == null && widget.requestedExpert == null) {
+                return const SizedBox.shrink();
+              }
+              final String fallbackAsset = 'assets/avatars/female_$safeIndex.png';
+              final bool hasNetwork = avatarUrl != null &&
+                  avatarUrl.trim().isNotEmpty &&
+                  !avatarUrl.trim().startsWith('assets/');
+              final String assetToUse =
+                  (avatarUrl != null && avatarUrl.trim().startsWith('assets/'))
+                      ? avatarUrl.trim()
+                      : fallbackAsset;
+
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColorFiltered(
+                    colorFilter: const ColorFilter.matrix(<double>[
+                      1.08, 0, 0, 0, 14,
+                      0, 1.08, 0, 0, 14,
+                      0, 0, 1.08, 0, 14,
+                      0, 0, 0, 1, 0,
+                    ]),
+                    child: hasNetwork
+                        ? Image.network(
+                            avatarUrl.trim(),
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => Image.asset(
+                              assetToUse,
+                              fit: BoxFit.cover,
+                            ),
+                          )
+                        : Image.asset(
+                            assetToUse,
+                            fit: BoxFit.cover,
+                          ),
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.35),
+                          Colors.black.withValues(alpha: 0.15),
+                          Colors.black.withValues(alpha: 0.65),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          SafeArea(
+            child: Column(
+            children: [
+              const Spacer(),
+              
+              // Dynamic UI: Radar when searching, Name/Calling when ringing
+              ValueListenableBuilder<String?>(
+                valueListenable: _matchedExpertUidNotifier,
+                builder: (context, matchedUid, child) {
+                  if (matchedUid == null) {
+                    return _buildSearchingRadar();
+                  } else {
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _matchedExpertNickname,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 32,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.8,
+                            shadows: [
+                              Shadow(color: Colors.black54, blurRadius: 10),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                },
+              ),
+              
+              const Spacer(),
             
             // Status Text (Rebuilt efficiently via ValueListenableBuilder)
             Padding(
@@ -478,6 +559,7 @@ class _MatchmakingScreenState extends State<MatchmakingScreen> with SingleTicker
           ],
         ),
       ),
+        ],
       ),
     );
   }
