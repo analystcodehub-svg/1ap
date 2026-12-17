@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:provider/provider.dart';
@@ -204,8 +205,15 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF141118),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        systemNavigationBarColor: Color(0xFF0E0C12),
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        backgroundColor: const Color(0xFF070609),
       body: SafeArea(
         child: Column(
           children: [
@@ -219,7 +227,7 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
                     onPressed: _isRestoring ? null : _restoreSubscription,
                     child: Text(
                       _isRestoring ? 'Restoring...' : 'Restore',
-                      style: const TextStyle(color: Colors.white60, fontSize: 13),
+                      style: const TextStyle(color: Colors.white38, fontSize: 13),
                     ),
                   ),
                   IconButton(
@@ -283,11 +291,12 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
                       'Start Your Trial',
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.2,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -296,79 +305,81 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
                         Text(
                           'at ',
                           style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 24,
-                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                         Text(
                           '₹1',
                           style: TextStyle(
-                            color: Color(0xFFE879F9),
-                            fontSize: 40,
+                            color: Color(0xFFFF4E78),
+                            fontSize: 48,
                             fontWeight: FontWeight.w900,
+                            height: 1.0,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     const Text(
-                      'Auto-renews at ₹899 every quarter • Cancel anytime in Google Play',
+                      'Auto-pays ₹999 every week, cancel anytime',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: Colors.white60,
-                        fontSize: 12.5,
+                        color: Colors.white38,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w400,
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 18),
 
                     Row(
                       children: [
-                        Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.15))),
+                        Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.12))),
                         const Padding(
                           padding: EdgeInsets.symmetric(horizontal: 12),
                           child: Text(
                             'Benefits',
                             style: TextStyle(
-                              color: Colors.white70,
+                              color: Colors.white38,
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
-                        Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.15))),
+                        Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.12))),
                       ],
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 16),
 
                     _buildBenefitRow(
                       icon: Icons.chat_bubble_rounded,
-                      iconColor: const Color(0xFFA855F7),
+                      iconColor: const Color(0xFFFF4E78),
                       title: 'Unlimited Chats',
                       subtitle: 'unlimited baatein bina interruption',
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     _buildBenefitRow(
                       icon: Icons.psychology_rounded,
-                      iconColor: const Color(0xFFF472B6),
+                      iconColor: const Color(0xFFFF6B8B),
                       title: 'Long-Term Memory',
                       subtitle: 'aapki pasand sab yaad rahegi',
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     _buildBenefitRow(
                       icon: Icons.access_time_filled_rounded,
-                      iconColor: const Color(0xFFC084FC),
+                      iconColor: const Color(0xFFFB567C),
                       title: 'Always Available',
                       subtitle: 'hamesha online tumhare liye',
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     _buildBenefitRow(
                       icon: Icons.favorite_rounded,
-                      iconColor: const Color(0xFFFB7185),
+                      iconColor: const Color(0xFFFF4E78),
                       title: 'Deeper Connection',
                       subtitle: 'sacha aur pyara rishta',
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                   ],
                 ),
               ),
@@ -378,7 +389,7 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
             Container(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
               decoration: BoxDecoration(
-                color: const Color(0xFF1D1824),
+                color: const Color(0xFF0E0C12),
                 border: Border(
                   top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
                 ),
@@ -389,54 +400,69 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: const [
-                            Text(
-                              'PAY VIA',
-                              style: TextStyle(
-                                color: Colors.white54,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1,
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1A1722),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Color(0xFF34D399),
+                                size: 22,
                               ),
                             ),
-                            SizedBox(height: 2),
-                            Row(
-                              children: [
-                                Icon(Icons.play_arrow_rounded, color: Color(0xFF34D399), size: 18),
-                                SizedBox(width: 4),
-                                Text(
-                                  'Google Play',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'PAY VIA',
+                                    style: TextStyle(
+                                      color: Colors.white38,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: 0.8,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 1),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: const Text(
+                                      'Google Play',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
                       ),
+                      const SizedBox(width: 10),
                       Expanded(
                         flex: 2,
                         child: GestureDetector(
                           onTap: _isPurchasing ? null : _startGooglePlayTrial,
                           child: Container(
-                            height: 50,
+                            height: 52,
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(20),
                               gradient: const LinearGradient(
-                                colors: [Color(0xFFC084FC), Color(0xFFE879F9)],
+                                colors: [Color(0xFFFF6B9D), Color(0xFFFF7A6B)],
                               ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFFE879F9).withValues(alpha: 0.35),
-                                  blurRadius: 14,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
                             ),
                             child: Center(
                               child: _isPurchasing
@@ -452,8 +478,8 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
                                       'Start Trial at ₹1',
                                       style: TextStyle(
                                         color: Colors.white,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w800,
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                             ),
@@ -468,7 +494,7 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
                     child: const Text(
                       'Manage or Cancel AutoPay anytime in Google Play',
                       style: TextStyle(
-                        color: Colors.white54,
+                        color: Colors.white38,
                         fontSize: 11.5,
                         decoration: TextDecoration.underline,
                       ),
@@ -479,6 +505,7 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -495,8 +522,9 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
           width: 44,
           height: 44,
           decoration: BoxDecoration(
-            color: iconColor.withValues(alpha: 0.16),
-            shape: BoxShape.circle,
+            color: iconColor.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: iconColor.withValues(alpha: 0.25)),
           ),
           child: Icon(icon, color: iconColor, size: 22),
         ),
@@ -509,15 +537,15 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
                 title,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
                 subtitle,
                 style: const TextStyle(
-                  color: Colors.white60,
+                  color: Colors.white38,
                   fontSize: 12.5,
                 ),
               ),
