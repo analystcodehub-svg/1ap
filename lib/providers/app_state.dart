@@ -211,7 +211,7 @@ class AppState extends ChangeNotifier {
       _pendingChatFreeMsgs += freeMsgs;
       await prefs.setInt('pendingChatFreeMsgs', _pendingChatFreeMsgs);
       incrementFreeMessagesUsed(); // instant UI update
-      if (_freeMessagesUsed >= 5 && uid.isNotEmpty) {
+      if (_freeMessagesUsed >= 3 && uid.isNotEmpty) {
         GeneralFeedService.instance.markFreeMessagesExhausted(
           uid: uid,
           language: _primaryLanguage,

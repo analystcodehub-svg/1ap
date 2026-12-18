@@ -73,6 +73,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
             final gender = userData['gender'] ?? 'male';
             final bool hasSub = userData['subscriptionActive'] == true;
             final int coins = (userData['coinBalance'] as num?)?.toInt() ?? 0;
+            final int freeMsgs = (userData['freeMessagesUsed'] as num?)?.toInt() ?? 0;
 
             final appState = context.read<AppState>();
             if (mobileNumber.isNotEmpty) {
@@ -82,6 +83,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
             appState.setNickname(userData['nickname'] ?? '');
             appState.setSubscriptionActive(hasSub);
             appState.setCoinBalance(coins);
+            appState.setFreeMessagesUsed(freeMsgs);
             
             // Sync blocked users
             BlockService.instance.syncBlockedUsers(user.uid);

@@ -1,13 +1,15 @@
 import 'dart:async';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 import '../services/local_chat_database.dart';
 import '../services/hybrid_chat_service.dart';
 import '../theme/app_colors.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_state.dart';
 import '../widgets/local_avatar_widget.dart';
-import 'wallet_recharge_screen.dart';
+import 'trial_offer_screen.dart';
 import '../services/block_service.dart';
 import '../services/user_database_service.dart';
 import '../services/general_feed_service.dart';
@@ -41,6 +43,8 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
   late String _roomId;
   List<Map<String, dynamic>> _messages = [];
   StreamSubscription? _dbUpdateSubscription;
+  StreamSubscription? _typingSub;
+  bool _isOtherTyping = false;
   Future<Map<String, dynamic>>? _profileFuture;
 
   @override
@@ -105,6 +109,18 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
       }
     };
 
+    try {
+      _typingSub = FirebaseDatabase.instanceFor(
+        app: FirebaseDatabase.instance.app,
+        databaseURL: 'https://zegochat-c44b0.asia-southeast1.firebasedatabase.app',
+      ).ref('transit/typing/${widget.myUid}/${widget.otherUid}').onValue.listen((event) {
+        if (!mounted) return;
+        setState(() {
+          _isOtherTyping = event.snapshot.exists && event.snapshot.value != null;
+        });
+      });
+    } catch (_) {}
+
     // Ensure listeners are active
     HybridChatService.instance.initListeners(widget.myUid);
 
@@ -160,6 +176,7 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
     WidgetsBinding.instance.removeObserver(this);
     AppState.syncPendingChatDeductions();
     _dbUpdateSubscription?.cancel();
+    _typingSub?.cancel();
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -212,11 +229,16 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
     // If the sender is a Male User, deduct coins or use free messages
     if (appState.selectedGender == 'Male') {
       double deductedAmount = 0.50;
-      if (appState.freeMessagesUsed < 5) {
-        // Use a free message
+      if (appState.freeMessagesUsed < 3) {
+        // Use a free message (3 free replies allowed)
         appState.addPendingChatDeduction(coins: 0, freeMsgs: 1);
         deductedAmount = 0.00;
-        if (appState.freeMessagesUsed >= 5) {
+        if (appState.uid.isNotEmpty) {
+          UserDatabaseService.instance.updateUser(appState.uid, {
+            'freeMessagesUsed': appState.freeMessagesUsed,
+          }).catchError((_) {});
+        }
+        if (appState.freeMessagesUsed >= 3) {
           GeneralFeedService.instance.markFreeMessagesExhausted(
             uid: appState.uid,
             language: appState.primaryLanguage,
@@ -227,42 +249,18 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
       } else {
         // Deduct 5 coins (50 paise = ₹0.50)
         if (appState.coinBalance < 5) {
-          showDialog(
-            context: context,
-            builder: (context) => AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-              title: const Row(
-                children: [
-                  Icon(Icons.account_balance_wallet_rounded, color: Colors.red, size: 28),
-                  SizedBox(width: 10),
-                  Text('Low Balance', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20)),
-                ],
+          FlutterRingtonePlayer().play(
+            fromAsset: 'assets/audio/unlock_voice.mp3',
+            looping: false,
+            volume: 1.0,
+          );
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const TrialOfferScreen(
+                navigateToDashboardOnClose: true,
+                playWelcomeVoice: false,
               ),
-              content: const Text(
-                'You need 50 paise to send a message. Please recharge your wallet to continue chatting.',
-                style: TextStyle(fontSize: 15, color: Colors.black87, height: 1.4),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancel', style: TextStyle(color: Colors.grey, fontWeight: FontWeight.bold)),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(context); // close dialog
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const WalletRechargeScreen()),
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primaryBlue,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                  ),
-                  child: const Text('Recharge Now', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ),
-              ],
             ),
           );
           return;
@@ -382,10 +380,25 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                widget.otherUserName,
-                style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                overflow: TextOverflow.ellipsis,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    widget.otherUserName,
+                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (_isOtherTyping)
+                    const Text(
+                      'typing...',
+                      style: TextStyle(
+                        color: Color(0xFF86EFAC),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                ],
               ),
             ),
           ],

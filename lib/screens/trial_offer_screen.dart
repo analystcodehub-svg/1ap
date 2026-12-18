@@ -17,11 +17,13 @@ import 'male_dashboard_screen.dart';
 class TrialOfferScreen extends StatefulWidget {
   final bool navigateToDashboardOnClose;
   final Widget? nextScreen;
+  final bool playWelcomeVoice;
 
   const TrialOfferScreen({
     super.key,
     this.navigateToDashboardOnClose = true,
     this.nextScreen,
+    this.playWelcomeVoice = true,
   });
 
   @override
@@ -33,6 +35,8 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
 
   StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
   StreamSubscription? _chatSub;
+  StreamSubscription? _typingSub;
+  StreamSubscription? _activeExpertSub;
   final TextEditingController _msgController = TextEditingController();
   bool _isPurchasing = false;
   bool _isRestoring = false;
@@ -41,13 +45,16 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
   String? _expertAvatarUrl;
   int _expertAvatarIndex = 1;
   String? _latestIncomingText;
+  String? _typingFemaleName;
 
   @override
   void initState() {
     super.initState();
     _loadDefaultExpert();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _playWelcomeVoice();
+      if (widget.playWelcomeVoice) {
+        _playWelcomeVoice();
+      }
       _initLiveChatListener();
     });
     _purchaseSub = InAppPurchase.instance.purchaseStream.listen(
@@ -80,21 +87,32 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
     FlutterRingtonePlayer().stop();
     _purchaseSub?.cancel();
     _chatSub?.cancel();
+    _typingSub?.cancel();
+    _activeExpertSub?.cancel();
     _msgController.dispose();
     super.dispose();
   }
 
   void _initLiveChatListener() {
     if (!mounted) return;
-    final myUid = context.read<AppState>().uid;
+    final appState = context.read<AppState>();
+    final myUid = appState.uid;
     if (myUid.isEmpty) return;
+    // Ensure freeMessagesUsed & subscriptionActive are synced from RTDB
+    UserDatabaseService.instance.getUser(myUid).then((u) {
+      if (u != null && mounted) {
+        final fm = (u['freeMessagesUsed'] as num?)?.toInt() ?? 0;
+        if (fm > appState.freeMessagesUsed) appState.setFreeMessagesUsed(fm);
+      }
+    }).catchError((_) {});
     HybridChatService.instance.initListeners(myUid);
     // Mark user LIVE in RTDB so SajniRe Desktop Controller sees them immediately
     try {
-      final presenceRef = FirebaseDatabase.instanceFor(
+      final db = FirebaseDatabase.instanceFor(
         app: FirebaseDatabase.instance.app,
         databaseURL: 'https://zegochat-c44b0.asia-southeast1.firebasedatabase.app',
-      ).ref('status/$myUid');
+      );
+      final presenceRef = db.ref('status/$myUid');
       presenceRef.update({
         'isOnline': true,
         'status': 'online',
@@ -105,12 +123,73 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
         'status': 'offline',
         'lastChanged': ServerValue.timestamp,
       }).catchError((_) {});
+
+      _typingSub?.cancel();
+      _typingSub = db.ref('transit/typing/$myUid').onValue.listen((event) {
+        if (!mounted) return;
+        String? typingName;
+        String? typingUid;
+        final val = event.snapshot.value;
+        if (val is Map && val.isNotEmpty) {
+          final firstEntry = val.entries.first;
+          typingUid = firstEntry.key.toString();
+          if (firstEntry.value is Map) {
+            typingName = (firstEntry.value as Map)['name']?.toString();
+          }
+          typingName ??= _expertName;
+        }
+        setState(() {
+          _typingFemaleName = typingName;
+          if (typingUid != null && typingUid.isNotEmpty) {
+            _expertUid = typingUid;
+            if (typingName != null) _expertName = typingName;
+          }
+        });
+        if (typingUid != null) {
+          _syncExpertAppearance(typingUid);
+        }
+      });
+
+      _activeExpertSub?.cancel();
+      _activeExpertSub = db.ref('activeTrialExpert').onValue.listen((event) {
+        if (!mounted || !event.snapshot.exists || event.snapshot.value is! Map) return;
+        final data = Map<String, dynamic>.from(event.snapshot.value as Map);
+        final uid = (data['uid'] as String?)?.trim() ?? '';
+        if (uid.isEmpty) return;
+        final name = (data['nickname'] as String?)?.trim();
+        final url = (data['avatarUrl'] as String?)?.trim();
+        final idx = (data['avatarIndex'] as num?)?.toInt();
+        setState(() {
+          _expertUid = uid;
+          if (name != null && name.isNotEmpty) _expertName = name;
+          if (url != null) _expertAvatarUrl = url.isNotEmpty ? url : null;
+          if (idx != null) _expertAvatarIndex = idx;
+        });
+        if (url == null || url.isEmpty) {
+          _syncExpertAppearance(uid);
+        }
+      });
     } catch (_) {}
     _chatSub?.cancel();
     _chatSub = LocalChatDatabase.instance.updates.listen((_) {
       _loadLatestIncomingChat();
     });
     _loadLatestIncomingChat();
+  }
+
+  Future<void> _syncExpertAppearance(String expertUid) async {
+    try {
+      final expertData = await UserDatabaseService.instance.getExpert(expertUid);
+      if (expertData == null || !mounted) return;
+      final url = (expertData['profileImageUrl'] as String?) ?? (expertData['avatarUrl'] as String?);
+      final name = (expertData['nickname'] as String?) ?? (expertData['name'] as String?);
+      final idx = (expertData['avatarIndex'] as num?)?.toInt();
+      setState(() {
+        if (name != null && name.isNotEmpty) _expertName = name;
+        if (url != null && url.isNotEmpty) _expertAvatarUrl = url;
+        if (idx != null) _expertAvatarIndex = idx;
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadLatestIncomingChat() async {
@@ -137,6 +216,9 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
         _expertAvatarIndex = (profile['avatarIndex'] as num?)?.toInt() ?? _expertAvatarIndex;
         _latestIncomingText = lastMsg;
       });
+      if (_expertAvatarUrl == null || _expertAvatarUrl!.trim().isEmpty) {
+        _syncExpertAppearance(otherUid);
+      }
     } catch (_) {}
   }
 
@@ -564,128 +646,171 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (_latestIncomingText != null && _latestIncomingText!.isNotEmpty) ...[
-                    GestureDetector(
-                      onTap: () => _openHybridChat(),
-                      child: Container(
-                        width: double.infinity,
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1A1220),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: const Color(0xFFFF4E78).withValues(alpha: 0.45),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF34D399),
-                                shape: BoxShape.circle,
+                  GestureDetector(
+                    onTap: () => _openHybridChat(),
+                    child: AnimatedSize(
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOutCubic,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF14111A),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: const Color(0xFFFF4E78).withValues(
+                                alpha: (_latestIncomingText != null && _latestIncomingText!.isNotEmpty)
+                                    ? 0.55
+                                    : 0.35,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: RichText(
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                text: TextSpan(
+                          ),
+                          child: Stack(
+                            children: [
+                              if ((_latestIncomingText != null && _latestIncomingText!.isNotEmpty) ||
+                                  (_typingFemaleName != null && _typingFemaleName!.isNotEmpty))
+                                Positioned.fill(
+                                  child: (_expertAvatarUrl != null && _expertAvatarUrl!.trim().isNotEmpty)
+                                      ? Image.network(
+                                          _expertAvatarUrl!.trim(),
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) => Image.asset(
+                                            'assets/avatars/female_$_expertAvatarIndex.png',
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                          ),
+                                        )
+                                      : Image.asset(
+                                          'assets/avatars/female_$_expertAvatarIndex.png',
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                        ),
+                                ),
+                              if ((_latestIncomingText != null && _latestIncomingText!.isNotEmpty) ||
+                                  (_typingFemaleName != null && _typingFemaleName!.isNotEmpty))
+                                Positioned.fill(
+                                  child: Container(
+                                    color: Colors.black.withValues(alpha: 0.62),
+                                  ),
+                                ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    TextSpan(
-                                      text: '$_expertName: ',
-                                      style: const TextStyle(
-                                        color: Color(0xFFFF6B9D),
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
+                                    if ((_typingFemaleName != null && _typingFemaleName!.isNotEmpty) ||
+                                        (_latestIncomingText != null && _latestIncomingText!.isNotEmpty)) ...[
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2, bottom: 8),
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              width: 8,
+                                              height: 8,
+                                              decoration: const BoxDecoration(
+                                                color: Color(0xFF34D399),
+                                                shape: BoxShape.circle,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: (_typingFemaleName != null && _typingFemaleName!.isNotEmpty)
+                                                  ? Text(
+                                                      '$_typingFemaleName is typing...',
+                                                      style: const TextStyle(
+                                                        color: Color(0xFF86EFAC),
+                                                        fontSize: 13,
+                                                        fontStyle: FontStyle.italic,
+                                                        fontWeight: FontWeight.w600,
+                                                      ),
+                                                    )
+                                                  : RichText(
+                                                      maxLines: 2,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      text: TextSpan(
+                                                        children: [
+                                                          TextSpan(
+                                                            text: '$_expertName: ',
+                                                            style: const TextStyle(
+                                                              color: Color(0xFFFF6B9D),
+                                                              fontSize: 13,
+                                                              fontWeight: FontWeight.w700,
+                                                            ),
+                                                          ),
+                                                          TextSpan(
+                                                            text: _latestIncomingText,
+                                                            style: const TextStyle(
+                                                              color: Colors.white,
+                                                              fontSize: 13,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    TextSpan(
-                                      text: _latestIncomingText,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 13,
+                                      Divider(
+                                        height: 1,
+                                        color: Colors.white.withValues(alpha: 0.14),
                                       ),
+                                      const SizedBox(height: 6),
+                                    ],
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: TextField(
+                                            controller: _msgController,
+                                            readOnly: true,
+                                            onTap: () => _openHybridChat(),
+                                            style: const TextStyle(color: Colors.white, fontSize: 14),
+                                            decoration: const InputDecoration(
+                                              hintText: 'Message karo...',
+                                              hintStyle: TextStyle(color: Colors.white54, fontSize: 13.5),
+                                              filled: false,
+                                              border: InputBorder.none,
+                                              enabledBorder: InputBorder.none,
+                                              focusedBorder: InputBorder.none,
+                                              isDense: true,
+                                              contentPadding: EdgeInsets.symmetric(vertical: 7),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(12),
+                                            gradient: const LinearGradient(
+                                              colors: [Color(0xFFFF6B9D), Color(0xFFFF7A6B)],
+                                            ),
+                                          ),
+                                          child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                'Send',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              SizedBox(width: 4),
+                                              Icon(Icons.send_rounded, color: Colors.white, size: 15),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            const Text(
-                              'Reply →',
-                              style: TextStyle(
-                                color: Color(0xFFFF6B9D),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF14111A),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: const Color(0xFFFF4E78).withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _msgController,
-                            readOnly: true,
-                            onTap: () => _openHybridChat(),
-                            style: const TextStyle(color: Colors.white, fontSize: 14),
-                            decoration: const InputDecoration(
-                              hintText: 'Message karo...',
-                              hintStyle: TextStyle(color: Colors.white38, fontSize: 13.5),
-                              filled: false,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              isDense: true,
-                              contentPadding: EdgeInsets.symmetric(vertical: 7),
-                            ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        GestureDetector(
-                          onTap: () => _openHybridChat(),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(12),
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFFFF6B9D), Color(0xFFFF7A6B)],
-                              ),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'Send',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                SizedBox(width: 4),
-                                Icon(Icons.send_rounded, color: Colors.white, size: 15),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 10),

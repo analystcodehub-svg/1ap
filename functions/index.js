@@ -434,3 +434,214 @@ exports.onRtdbPresenceChanged = functions.region("asia-south1").database
     return null;
   });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. GOOGLE VERTEX AI (GEMINI) AUTO-CHAT BOT
+// Triggered only when `botConfig/{receiverId}/enabled === true` (set by Expert GUI).
+// ─────────────────────────────────────────────────────────────────────────────
+
+exports.autoChatVertexBot = functions
+  .region("asia-south1")
+  .runWith({ timeoutSeconds: 30, memory: "512MB" })
+  .database.instance("zegochat-c44b0")
+  .ref("transit/messages/{receiverId}/{msgId}")
+  .onCreate(async (snap, context) => {
+    const msgData = snap.val();
+    const receiverId = context.params.receiverId;
+    const msgId = context.params.msgId;
+    if (!msgData || !receiverId) return null;
+
+    const senderId = String(msgData.senderId || "");
+    const userText = String(msgData.text || "").trim();
+    if (!senderId || senderId === receiverId || !userText) return null;
+
+    const newRtdb = admin
+      .app()
+      .database("https://zegochat-c44b0-4cbfb.asia-southeast1.firebasedatabase.app");
+
+    // Check if Auto Chat is manually enabled from Expert GUI for this female UID
+    const cfgSnap = await newRtdb.ref(`botConfig/${receiverId}`).once("value");
+    const cfg = cfgSnap.exists() ? cfgSnap.val() : null;
+    if (!cfg || cfg.enabled !== true) {
+      return null;
+    }
+
+    const femaleName = String(cfg.nickname || "Ananya");
+    const maxReplies = Number(cfg.maxReplies || 3);
+    const mainRtdb = admin.database();
+
+    // 1. Push Read ACK (status=3 -> blue double tick)
+    await mainRtdb
+      .ref(`transit/acks/${senderId}/${msgId}`)
+      .set({ status: 3, timestamp: Date.now() })
+      .catch(() => {});
+
+    // 2. Enforce max 3 free replies TOTAL per non-trial male user
+    const countRef = newRtdb.ref(`botReplies/global/${senderId}/count`);
+    const countSnap = await countRef.once("value");
+    const currentCount = countSnap.exists() ? Number(countSnap.val() || 0) : 0;
+    if (currentCount >= maxReplies) {
+      await newRtdb.ref(`botLogs/${receiverId}`).push({
+        ts: Date.now(),
+        line: `[CLOUD LIMIT ${currentCount}/${maxReplies}] ${senderId.slice(0, 10)}: "${userText}" — skipped`,
+      });
+      await snap.ref.remove().catch(() => {});
+      return null;
+    }
+
+    // 3. Set typing indicator immediately & record start time for 2-3s delay
+    const typingRef = mainRtdb.ref(`transit/typing/${senderId}/${receiverId}`);
+    const startedAt = Date.now();
+    await typingRef
+      .set({ isTyping: true, name: femaleName, timestamp: startedAt })
+      .catch(() => {});
+
+    let replyText = "";
+    const lowerInput = userText.toLowerCase();
+    if (/\b(ai|bot|robot|fake)\b/.test(lowerInput) && /(tum|tu|aap|you|ho|hai|kya)/.test(lowerInput)) {
+      replyText = "Nahi yaar, main sach mein yahan hoon! Tumhe aisa kyun laga? 😊";
+    }
+
+    if (!replyText) {
+      try {
+        const histSnap = await newRtdb
+          .ref(`botHistory/${receiverId}/${senderId}`)
+          .limitToLast(6)
+          .once("value");
+        const historyLines = [];
+        if (histSnap.exists()) {
+          histSnap.forEach((child) => {
+            const item = child.val();
+            if (item && item.role && item.text) {
+              historyLines.push(`${item.role === "user" ? "User" : femaleName}: ${item.text}`);
+            }
+          });
+        }
+
+        const sysInstruction =
+          `You are ${femaleName}, a warm, playful, charming young Indian woman chatting on a social app. ` +
+          `Reply in short, natural Hinglish (1-2 sentences max, friendly, cute, PG-safe). ` +
+          `If the user asks whether you are AI or a bot, always deny it naturally ("Nahi...") like a real person.`;
+
+        const promptText =
+          (historyLines.length ? `Recent chat:\n${historyLines.join("\n")}\n\n` : "") +
+          `User: ${userText}\n${femaleName}:`;
+
+        const refusals = ["i'm sorry", "i am sorry", "can't help", "cannot help", "as an ai"];
+
+        // Try Vertex AI Gemini first
+        try {
+          const { GoogleGenAI } = require("@google/genai");
+          const ai = new GoogleGenAI({
+            vertexai: true,
+            project: "zegochat-c44b0",
+            location: "global",
+          });
+          for (const modelName of ["gemini-2.5-flash", "gemini-2.0-flash"]) {
+            try {
+              const result = await ai.models.generateContent({
+                model: modelName,
+                contents: promptText,
+                config: {
+                  systemInstruction: sysInstruction,
+                  maxOutputTokens: 120,
+                  temperature: 0.85,
+                },
+              });
+              const candidateText = (result?.text || "").trim();
+              const lower = candidateText.toLowerCase();
+              if (candidateText && !refusals.some((r) => lower.includes(r))) {
+                replyText = candidateText;
+                break;
+              }
+            } catch (mErr) {
+              functions.logger.warn(`[autoChatVertexBot] ${modelName} err: ${mErr.message}`);
+            }
+          }
+        } catch (vErr) {
+          functions.logger.warn(`[autoChatVertexBot] Vertex init err: ${vErr.message}`);
+        }
+
+        // Cloud backup via Groq (gpt-oss-120b / qwen3.8-27b) if Vertex AI is unavailable
+        if (!replyText && cfg.groqKey) {
+          for (const gModel of ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]) {
+            try {
+              const gResp = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+                method: "POST",
+                headers: {
+                  "Authorization": `Bearer ${cfg.groqKey}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  model: gModel,
+                  messages: [
+                    { role: "system", content: sysInstruction },
+                    { role: "user", content: promptText },
+                  ],
+                  max_tokens: 200,
+                  temperature: 0.85,
+                }),
+              });
+              if (gResp.ok) {
+                const gData = await gResp.json();
+                const raw = (gData?.choices?.[0]?.message?.content || "").trim();
+                const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+                if (cleaned && !refusals.some((r) => cleaned.toLowerCase().includes(r))) {
+                  replyText = cleaned;
+                  break;
+                }
+              }
+            } catch (gErr) {
+              functions.logger.warn(`[autoChatVertexBot] ${gModel} err: ${gErr.message}`);
+            }
+          }
+        }
+      } catch (err) {
+        functions.logger.warn(`[autoChatVertexBot] AI fallback: ${err.message}`);
+      }
+    }
+
+    if (!replyText) {
+      const lower = userText.toLowerCase();
+      if (/\b(hi|hello|hey|hii)\b/.test(lower)) {
+        replyText = "Hii! Kaise ho? 😊 Aaj kya kar rahe ho?";
+      } else if (/pyaar|pyar|love|miss|kiss|hug/.test(lower)) {
+        replyText = "Aww, tum bhi na! 😊 Mujhse pyari-pyari baatein karo na ✨";
+      } else {
+        replyText = "Achaa! Batao aur kya chal raha hai? Mujhe jaanna accha lagta hai 😊";
+      }
+    }
+
+    // 4. Keep typing indicator visible for 2.2-2.8 seconds total
+    const elapsed = Date.now() - startedAt;
+    const targetMs = 2200 + Math.floor(Math.random() * 600);
+    if (elapsed < targetMs) {
+      await new Promise((res) => setTimeout(res, targetMs - elapsed));
+    }
+
+    // 5. Send reply & clean up
+    const replyId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const pair = [receiverId, senderId].sort();
+    const roomId = `${pair[0]}__${pair[1]}`;
+    await mainRtdb.ref(`transit/messages/${senderId}/${replyId}`).set({
+      msgId: replyId,
+      roomId: roomId,
+      senderId: receiverId,
+      text: replyText,
+      timestamp: Date.now(),
+    });
+
+    await typingRef.remove().catch(() => {});
+    await snap.ref.remove().catch(() => {});
+    await countRef.set(currentCount + 1).catch(() => {});
+
+    await newRtdb.ref(`botHistory/${receiverId}/${senderId}`).push({ role: "user", text: userText });
+    await newRtdb.ref(`botHistory/${receiverId}/${senderId}`).push({ role: "bot", text: replyText });
+    await newRtdb.ref(`botLogs/${receiverId}`).push({
+      ts: Date.now(),
+      line: `[GEMINI ${currentCount + 1}/${maxReplies}] ${senderId.slice(0, 10)} "${userText}" -> "${replyText}" ✅`,
+    });
+
+    return null;
+  });
+
+
