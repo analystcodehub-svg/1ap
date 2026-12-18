@@ -121,17 +121,25 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
           if (userData != null) {
             // Profile exists in users collection (Male Caller)
             final data = userData;
+            final bool hasSub = data['subscriptionActive'] == true;
+            final int coins = (data['coinBalance'] as num?)?.toInt() ?? 0;
 
             // Load app state
             final appState = context.read<AppState>();
             appState.setMobileNumber(widget.mobileNumber);
             appState.setSelectedGender('Male');
             appState.setNickname((data['nickname'] ?? '').toString());
+            appState.setSubscriptionActive(hasSub);
+            appState.setCoinBalance(coins);
             
-            // Navigate to Dashboard
+            // Navigate to Dashboard (only if subscribed or has wallet balance)
             Navigator.pushAndRemoveUntil(
               context,
-              MaterialPageRoute(builder: (context) => const MaleCallerDashboard()),
+              MaterialPageRoute(
+                builder: (context) => (hasSub || coins > 0)
+                    ? const MaleCallerDashboard()
+                    : const TrialOfferScreen(navigateToDashboardOnClose: true),
+              ),
               (route) => false,
             );
           } else {

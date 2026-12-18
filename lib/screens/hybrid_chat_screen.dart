@@ -222,6 +222,8 @@ class _HybridChatScreenState extends State<HybridChatScreen> with WidgetsBinding
             language: appState.primaryLanguage,
           );
         }
+      } else if (appState.subscriptionActive) {
+        deductedAmount = 0.00;
       } else {
         // Deduct 5 coins (50 paise = ₹0.50)
         if (appState.coinBalance < 5) {

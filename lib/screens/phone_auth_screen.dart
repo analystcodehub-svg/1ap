@@ -152,11 +152,13 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen>
         AuthWrapper.pendingSetup = null;
       }
 
+      appState.setSubscriptionActive(hasActiveSubscription);
       if (mounted) {
+        final canSkipTrial = hasActiveSubscription || appState.coinBalance > 0;
         Navigator.pushAndRemoveUntil(
           context,
           MaterialPageRoute(
-            builder: (context) => hasActiveSubscription
+            builder: (context) => canSkipTrial
                 ? const MaleCallerDashboard()
                 : const TrialOfferScreen(navigateToDashboardOnClose: true),
           ),

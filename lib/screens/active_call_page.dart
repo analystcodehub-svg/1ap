@@ -749,10 +749,10 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
 
     final appState = context.read<AppState>();
     final isMaleReceiver = appState.selectedGender == 'Male';
-    if (isMaleReceiver && !_isFreeIntroCall) {
+    if (isMaleReceiver && !_isFreeIntroCall && !appState.subscriptionActive) {
       final requiredCoins = (widget.pricePerMin * 10).toInt() > 0
           ? (widget.pricePerMin * 10).toInt()
-          : 40;
+          : 10;
       final balance = appState.coinBalance;
       if (balance < requiredCoins) {
         if (!mounted) return;
@@ -891,10 +891,10 @@ class _ActiveCallPageState extends State<ActiveCallPage> with TickerProviderStat
       // Check and deduct balances on every first second of minute start (1s, 61s, 121s, 181s...) - Regular Paid Calls ONLY
       final isMaleUser = context.read<AppState>().selectedGender == 'Male';
       if (!_isFreeIntroCall && _duration > 0 && (_duration - 1) % 60 == 0) {
-        if (isMaleUser) {
+        if (isMaleUser && !context.read<AppState>().subscriptionActive) {
           final requiredCoins = (widget.pricePerMin * 10).toInt() > 0
               ? (widget.pricePerMin * 10).toInt()
-              : 40;
+              : 10;
           final appState = context.read<AppState>();
           final currentBalance = appState.coinBalance;
           

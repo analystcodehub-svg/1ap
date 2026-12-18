@@ -219,7 +219,7 @@ class _MatchmakingScreenState extends State<MatchmakingScreen> with SingleTicker
         expertId: matchedExpertUid,
         callerId: callerUid,
         callerCoins: maleCoins,
-        pricePerMin: 4.0,
+        pricePerMin: 1.0,
         isVideoCall: widget.isVideoCall,
         extraRoomData: {
           'callerName': maleNick.isNotEmpty ? maleNick : 'User',
@@ -277,7 +277,7 @@ class _MatchmakingScreenState extends State<MatchmakingScreen> with SingleTicker
 
       if (expertAnswered) {
         // SUCCESS: Proceed with WebRTC stream
-        double pricePerMin = 4.0; // Fixed price for male users
+        double pricePerMin = 1.0; // Fixed price for male users
         final callerCoins = mounted ? context.read<AppState>().coinBalance : 0;
 
         if (!_isDisposed && mounted) {

@@ -71,6 +71,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
           if (userData != null) {
             // Profile exists in users collection (Male Caller)
             final gender = userData['gender'] ?? 'male';
+            final bool hasSub = userData['subscriptionActive'] == true;
+            final int coins = (userData['coinBalance'] as num?)?.toInt() ?? 0;
 
             final appState = context.read<AppState>();
             if (mobileNumber.isNotEmpty) {
@@ -78,13 +80,17 @@ class _AuthWrapperState extends State<AuthWrapper> {
             }
             appState.setSelectedGender(gender == 'male' ? 'Male' : 'Female');
             appState.setNickname(userData['nickname'] ?? '');
+            appState.setSubscriptionActive(hasSub);
+            appState.setCoinBalance(coins);
             
             // Sync blocked users
             BlockService.instance.syncBlockedUsers(user.uid);
             
             setState(() {
-              _homeWidget = gender == 'male' 
-                  ? const MaleCallerDashboard() 
+              _homeWidget = gender == 'male'
+                  ? ((hasSub || coins > 0)
+                      ? const MaleCallerDashboard()
+                      : const TrialOfferScreen(navigateToDashboardOnClose: true))
                   : const MainNavigation();
               _isLoading = false;
             });

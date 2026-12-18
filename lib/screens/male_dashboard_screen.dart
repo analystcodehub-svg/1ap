@@ -470,8 +470,10 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
         int coinBalance = (data['coinBalance'] as num?)?.toInt() ?? 0;
         final freeMessagesUsed = (data['freeMessagesUsed'] as num?)?.toInt() ?? 0;
         final bool seenFreeMessagesPopup = data['seenFreeMessagesPopup'] as bool? ?? false;
+        final bool hasSub = data['subscriptionActive'] == true;
         appState.setCoinBalance(coinBalance);
         appState.setFreeMessagesUsed(freeMessagesUsed);
+        appState.setSubscriptionActive(hasSub);
 
         // Show Free 5 Messages Popup in Hindi if not seen yet and free messages available
         if (!seenFreeMessagesPopup && freeMessagesUsed < 5) {
@@ -483,7 +485,7 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
               if (mounted) _showFreeMessagesPopup();
             });
           }
-        } else if (coinBalance <= 0 && mounted) {
+        } else if (!hasSub && coinBalance <= 0 && mounted) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _showZeroBalancePopup();
           });
@@ -561,9 +563,9 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
     final appState = context.read<AppState>();
     final balance = appState.coinBalance;
 
-    const overridePricePerMin = 4.0; // Enforce ₹4/min for male callers
+    const overridePricePerMin = 1.0; // Enforce ₹1/min for male callers
     
-    if (balance < (overridePricePerMin * 10).toInt()) {
+    if (!appState.subscriptionActive && balance < (overridePricePerMin * 10).toInt()) {
       showDialog(
         context: context,
         builder: (context) => AlertDialog(
@@ -612,9 +614,9 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
     final appState = context.read<AppState>();
     final balance = appState.coinBalance;
 
-    const requiredCoins = 40; // equivalent to ₹4/min
+    const requiredCoins = 10; // equivalent to ₹1/min
     
-    if (balance < requiredCoins) {
+    if (!appState.subscriptionActive && balance < requiredCoins) {
       showDialog(
         context: context,
         builder: (context) => AlertDialog(
@@ -1096,7 +1098,7 @@ class _MaleCallerDashboardState extends State<MaleCallerDashboard> with WidgetsB
                                           ),
                                         ),
                                         TextSpan(
-                                          text: '₹4',
+                                          text: '₹1',
                                           style: TextStyle(
                                             color: Colors.yellowAccent,
                                             fontSize: 24,

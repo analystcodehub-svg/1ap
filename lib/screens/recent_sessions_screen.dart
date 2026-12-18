@@ -171,8 +171,8 @@ class _RecentSessionsScreenState extends State<RecentSessionsScreen> {
                             }
                             
                             if (isCaller) {
-                              // Caller is User (Male), uses Coins (₹4/min = 40 coins)
-                              final coins = callMinutes > 0 ? callMinutes * 40 : 40;
+                              // Caller is User (Male), uses Coins (₹1/min = 10 coins)
+                              final coins = callMinutes > 0 ? callMinutes * 10 : 10;
                               costText = '-$coins Coins';
                             } else {
                               // Receiver is Expert (Female), earns Rupees (₹1.2/min)

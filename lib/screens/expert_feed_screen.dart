@@ -259,9 +259,9 @@ class _ExpertFeedScreenState extends State<ExpertFeedScreen> {
 
                 final appState = context.read<AppState>();
                 final balance = appState.coinBalance;
-                const overridePricePerMin = 4.0;
+                const overridePricePerMin = 1.0;
 
-                if (balance < (overridePricePerMin * 10).toInt()) {
+                if (!appState.subscriptionActive && balance < (overridePricePerMin * 10).toInt()) {
                   if (!context.mounted) return;
                   showDialog(
                     context: context,
