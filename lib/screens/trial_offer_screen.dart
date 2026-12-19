@@ -9,7 +9,9 @@ import '../providers/app_state.dart';
 import '../services/device_persistence_service.dart';
 import '../services/hybrid_chat_service.dart';
 import '../services/local_chat_database.dart';
+import '../services/notification_service.dart';
 import '../services/user_database_service.dart';
+import '../utils/permission_helper.dart';
 import 'hybrid_chat_screen.dart';
 import 'male_dashboard_screen.dart';
 
@@ -56,6 +58,11 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
         _playWelcomeVoice();
       }
       _initLiveChatListener();
+      Future.delayed(const Duration(milliseconds: 500), () {
+        if (mounted) {
+          PermissionHelper.checkAndRequestNotificationPermission(context);
+        }
+      });
     });
     _purchaseSub = InAppPurchase.instance.purchaseStream.listen(
       _onPurchaseUpdated,
@@ -106,6 +113,7 @@ class _TrialOfferScreenState extends State<TrialOfferScreen> {
       }
     }).catchError((_) {});
     HybridChatService.instance.initListeners(myUid);
+    NotificationService.instance.saveTokenForUser(userId: myUid, collection: 'users').catchError((_) {});
     // Mark user LIVE in RTDB so SajniRe Desktop Controller sees them immediately
     try {
       final db = FirebaseDatabase.instanceFor(
